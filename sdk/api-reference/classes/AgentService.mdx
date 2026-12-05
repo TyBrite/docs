@@ -422,7 +422,7 @@ Each result carries `match_reasons`, naming which constraints it satisfied in wo
 | :--- | :--- | :--- |
 | `featured` | A merchant search rule pins or boosts the product for this query. | Featured |
 | `collection` | The product is in a collection the query names. | The collection's name |
-| `on_sale` | The online sale price is below the online price. | On sale |
+| `on_sale` | The online sale price, or a pricing rule's price, is below the online price. | On sale |
 | `offer` | The product is part of a live buy-one-get-one or bundle offer. | Buy one, get one, or Bundle deal |
 | `bestseller` | The product is among the store's most-added-to-cart products over the last 7 days. | Popular |
 | `in_your_size` | A size was asked for in `attributes` and the product has it. | In your size |
@@ -430,7 +430,7 @@ Each result carries `match_reasons`, naming which constraints it satisfied in wo
 
 Badges are listed in display order and are empty on a marketplace key. Which products a rule buries is not disclosed.
 
-`price` in a result is the shopper price of the product's default variant (its online sale price when one applies, otherwise its online price), and `list_price` is that variant's online price. What a shopper pays after dynamic pricing, promotions, shipping and tax comes from `quote`. `semantic_search` reports whether ranking by meaning was used for this call.
+`price` in a result is the shopper price of the product's default variant, the same figure the product dossier, `compare` and `quote` show: its online sale price when one applies, otherwise its online price, with the store's active dynamic pricing rules applied in priority order. The in-store price is never used. `list_price` is that variant's online price. What a shopper pays after promotions, shipping and tax comes from `quote`. `semantic_search` reports whether ranking by meaning was used for this call.
 
 ```typescript
 const { data } = await client.agent.search({
@@ -542,7 +542,7 @@ It reads one message from a shopper and says what kind of message it is. It work
 | `intent` | The message | `constraints` | `reply` |
 | :--- | :--- | :--- | :--- |
 | `shop` | Asks for products, or changes an earlier product request. | The search to run. | Absent. |
-| `question` | Asks about the store: delivery, returns, opening hours, contact, payment. | Empty. | The store's published answer. |
+| `question` | Asks about the store: delivery, returns, opening hours, contact, payment. | Empty. | The store's published answer, or, when the store has published none and the assistant cannot answer, an invitation to pass the question to the store team (`can_escalate`). |
 | `small_talk` | A greeting, a thank-you or a goodbye. | Empty. | A short answer. |
 | `order_help` | Asks about an existing order. | Empty. | How to check an order, with the store's contact. |
 | `unclear` | Cannot be read as any of these. | Empty. | A request for more detail. |
@@ -563,6 +563,8 @@ With `conversation_id`, the request is read as a follow-up: the conversation's l
 A message read by the hosted helper debits the store's AI credits at the true cost of the call and reports the amount in `usage` (`credits_debited` is `0` for a message read by rules). A helper call that fails keeps no credits, and the message is read by the rules instead. With a publishable key, helper reads count against a daily spend cap the merchant sets (USD 10 a store by default, up to USD 1,000; 0 turns publishable-key helper reads off); over the cap, or when the helpers are off, paused or out of credits, the rules read the message and nothing is debited. Secret keys are not capped.
 
 **Naming a conversation.** With a `conversation_id` whose conversation has no title, the first shopping request names it: `conversation_title` returns a short noun phrase such as `Summer Essentials` or `Blue lamps`. A title already set is never changed, and the field is absent otherwise.
+
+**Passing a question to the store team.** When a `question` cannot be answered from the store's published information, the response carries `can_escalate: true` and `escalation_prompt` (`Want me to pass this question to the store team?`), and `reply` ends with that sentence. Nothing is sent until the shopper agrees and the assistant calls [`escalateQuestion`](#escalatequestion). A greeting, an `unclear` message, an order question and any message answered from the store's facts or products never carries `can_escalate`.
 
 A shopper who passes the store's fair-use budget for the helpers receives `429 agent_rate_limited` (see [Response codes](#response-codes)).
 
@@ -620,6 +622,65 @@ if (data.intent === 'shop') {
   "usage": {
     "credits_debited": 0.000412,
     "model_class": "fast"
+  }
+}
+```
+
+### `escalateQuestion`
+
+Passes a question the shopping assistant could not answer to the store's team, as a message thread the merchant sees in their inbox and is notified about. It is sent only with the shopper's agreement: `interpret` offers it (`can_escalate: true`), and this call is made after the shopper says yes.
+
+| Parameter | Type | Description |
+| :--- | :--- | :--- |
+| `requestBody.confirm` | `boolean` | Required, `true`. Any other value is refused with `400 confirmation_required`. |
+| `requestBody.message` | `string` | Required, 3 to 2,000 characters. The shopper's question in their own words. |
+| `requestBody.email` | `string` | Where the store team replies. Required unless the shopper is signed in; a signed-in shopper's account email is used. |
+| `requestBody.name` | `string` | Optional, up to 120 characters. |
+| `xAuthToken` / `xExternalAuth` / `xIdpToken` | `string` | Optional, at most one: the signed-in shopper. A credential that does not verify is refused with `401`; it is never treated as a guest. |
+
+A shopper may pass on at most 2 questions in 24 hours per email address and 2 per network address at a store, and a store accepts at most 10 a day across all shoppers. The same question sent again from the same email or address within 24 hours is accepted and not sent a second time. Past a limit the answer is `429 escalation_limit_reached`; it does not say which limit applied, and a repeated question is answered exactly as a new one is.
+
+```typescript
+const { data } = await client.agent.escalateQuestion({
+  requestBody: {
+    confirm: true,
+    message: 'Do you ship pianos to Alaska?',
+    email: 'john.doe@example.com',
+  },
+});
+```
+
+```json Response
+{
+  "data": {
+    "received": true,
+    "message": "Thanks. Your question has been passed to the store team, who will reply by email."
+  },
+  "evidence": [{ "source": "messaging", "field": "thread" }],
+  "computed_at": "2026-12-05T15:10:00.000Z",
+  "currency": null,
+  "environment": "production"
+}
+```
+
+A request without `confirm: true` answers `400`:
+
+```json
+{
+  "error": {
+    "code": "confirmation_required",
+    "message": "The shopper must agree to pass this question on: send confirm: true only after they say yes."
+  }
+}
+```
+
+A shopper past a limit receives `429`:
+
+```json
+{
+  "error": {
+    "code": "escalation_limit_reached",
+    "message": "The store team cannot take another question through the assistant right now. Please use the store's contact details instead."
   }
 }
 ```
@@ -3574,13 +3635,13 @@ A store's [webhook endpoints](/sdk/api-reference/classes/WebhooksService) receiv
 | :--- | :--- |
 | `200` | Success. |
 | `201` | A cart draft, checkout intent, return or standing instruction was created. |
-| `400` | Invalid body or parameter — for example `compare` with fewer than two products, a `limit` out of range, a `cursor` sent with different constraints than it was issued for, or a standing instruction outside its bounds. |
+| `400` | Invalid body or parameter — for example `compare` with fewer than two products, a `limit` out of range, a `cursor` sent with different constraints than it was issued for, or a standing instruction outside its bounds, or `escalateQuestion` without `confirm: true` (`confirmation_required`). |
 | `401` | Invalid or missing API key; a shopper tool called without a shopper credential; or an intent created for a signed-in shopper confirmed without their credential. |
 | `402` | `subscription_expired` — the store's subscription is not active; every call answers `402` until it is renewed. Also `insufficient_credits` — a hosted helper (`interpret` or `draftCartFromIntent`) was called with a secret key and no AI credits available (a publishable key receives `403 helpers_unavailable`). |
 | `403` | `shopping_assistant_disabled`, `history_disabled` or `guests_not_allowed` on the conversation calls, `insufficient_scope` (a GC Connect key without the tool's `agent:read` or `agent:write` scope), `helpers_unavailable`, `consent_required` (including on pausing, skipping, cancelling or updating a shopper subscription), `invalid_confirmation_token` (a wrong checkout-intent token), an intent confirmed by a different shopper than the one it was created for, or `getUsage` called with a publishable key. |
 | `404` | The product, draft, order or intent does not exist for this store, or no in-stock product matches an intent. |
 | `409` | `conflict` (a draft already applied), `quote_changed`, `intent_not_pending`, `items_unavailable`, `out_of_stock`, `shipping_not_deliverable`, `quote_incomplete`, `hold_limit_reached`, `mandate_limit`, a standing instruction that is no longer active, or an `Idempotency-Key` reused with a different basket. |
-| `429` | Rate limit exceeded, including `rate_limited` with `Retry-After` when a publishable key creates more than 60 checkout intents an hour from one address. `agent_rate_limited` when one shopper (their sign-in or guest session, with their network address, at this store) or one network address at this store passes the store's fair-use budget. There are two budgets: the tools (search, compare, product context, fit, alternatives, cart insights, quotes and drafts) and the hosted helpers (`interpret`, `draftCartFromIntent`), which have a tighter one. Guests and signed-in shoppers have separate budgets, the guest one smaller. A guest who reaches the guest budget receives `guest_limit_reached` instead, with `details.scope` `guest`, `details.signed_in_limit` and `details.sign_in_raises_limit: true`: signing in raises the limit. Other shoppers at the store are unaffected. `details` names the budget, the window and when it resets; the response carries `Retry-After` and the `X-RateLimit-*` headers of the window that refused the request, so wait `Retry-After` seconds and retry. It is not counted against the monthly quota. |
+| `429` | Rate limit exceeded, including `escalation_limit_reached` when a question cannot be passed to the store team, and `rate_limited` with `Retry-After` when a publishable key creates more than 60 checkout intents an hour from one address. `agent_rate_limited` when one shopper (their sign-in or guest session, with their network address, at this store) or one network address at this store passes the store's fair-use budget. There are two budgets: the tools (search, compare, product context, fit, alternatives, cart insights, quotes and drafts) and the hosted helpers (`interpret`, `draftCartFromIntent`), which have a tighter one. Guests and signed-in shoppers have separate budgets, the guest one smaller. A guest who reaches the guest budget receives `guest_limit_reached` instead, with `details.scope` `guest`, `details.signed_in_limit` and `details.sign_in_raises_limit: true`: signing in raises the limit. Other shoppers at the store are unaffected. `details` names the budget, the window and when it resets; the response carries `Retry-After` and the `X-RateLimit-*` headers of the window that refused the request, so wait `Retry-After` seconds and retry. It is not counted against the monthly quota. |
 
 ```json
 {

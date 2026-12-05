@@ -381,7 +381,7 @@ info:
     - `invalid_token` (401): The `x-auth-token` sign-in token is not valid for this store and environment
     - `invalid_confirmation_token` (403): The confirmation token sent with an agent checkout intent does not match the intent
     - `endpoint_not_allowed` (403): The key is limited to an approved list of endpoints, or is a publishable key limited to part of the catalogue, and this request is not on that list
-    - `out_of_scope` (403): The key is a publishable key limited to the products that carry one tag, and the request names a product, variant, promotion or review outside that slice. Nothing is written or reserved
+    - `out_of_scope` (403): The key is a publishable key limited to the products that carry any of its tags, and the request names a product, variant, promotion or review outside that slice. Nothing is written or reserved
     - `not_found` (404): Resource not found
     - `invalid_request` (400): Malformed request or missing fields
     - `method_not_allowed` (405): The route does not accept the HTTP method used
@@ -11397,9 +11397,11 @@ paths:
         `attributes` are matched against each product's variant attributes, product attributes, brand and category — use
         `POST /v1/agent/fit` to check a product's published specifications.
 
-        `price` is the shopper price of the product's default variant: its online sale price when one
-        applies, otherwise its online price. `list_price` is that variant's online price. The amount a shopper
-        is charged, after dynamic pricing, promotions, shipping and tax, comes from `POST /v1/agent/quote`.
+        `price` is the shopper price of the product's default variant, the same figure the product dossier, compare and
+        quote show: its online sale price when one applies, otherwise its online price, with the store's active dynamic
+        pricing rules applied in priority order. The in-store price is never used. `list_price` is that variant's online
+        price. The `on_sale` badge also shows when a pricing rule brings the price below it. The amount a shopper is
+        charged, after promotions, shipping and tax, comes from `POST /v1/agent/quote`.
 
         `in_stock_only` checks the variants of up to 20 multi-variant products per request; a product beyond that
         is excluded unless its default variant is in stock.
@@ -11931,17 +11933,30 @@ paths:
         | `intent` | The message | `constraints` | `reply` |
         |---|---|---|---|
         | `shop` | Asks for products, or changes an earlier product request | The search to run | Absent |
-        | `question` | Asks about the store: delivery, returns, opening hours, contact, payment | Empty | The store's published answer |
+        | `question` | Asks about the store: delivery, returns, opening hours, contact, payment | Empty | The store's published answer, or, when the store has published none and the question is not one the assistant can answer, an invitation to pass it to the store team (`can_escalate`) |
         | `small_talk` | A greeting, a thank-you or a goodbye | Empty | A short answer |
         | `order_help` | Asks about an existing order | Empty | How to check an order, with the store's contact |
         | `unclear` | Cannot be read as any of these | Empty | A request for more detail |
+        | `product` | Names one of the store's products ("Tell me about the 2-Person Trail Tent") | Empty | The product's live price, stock and rating; `products[]` carries its id |
+        | `compare` | Names two or more of the store's products | Empty | Each product's live price and stock; `products[]` carries the ids to send to `compare` |
+        | `alternatives` | Asks for items like one named product ("something like the trail tent but cheaper") | `price_max` below the product's price when the shopper asked for cheaper and gave no figure; `category` of the product | A sentence naming the product; `products[0]` is the product and `alternatives_mode` is `similar` or `cheaper` |
 
-        Only a `shop` message carries constraints, so a greeting is never searched for. A `reply` is composed from what the
+        A product is recognised by its name in the store's catalogue, whole or as an unambiguous part ("trail tent"); a
+        reference that fits more than one product is not resolved. These three intents are read without a model and debit
+        nothing.
+
+        Only a `shop` message carries a search, so a greeting is never searched for. A `reply` is composed from what the
         store has published: its shipping zones and distance tiers, its returns setting and window, its payment methods,
         its profile (contact, support hours) and the opening of its published shipping or returns policy. A fact the store
         has not published is never stated; the reply says the store has not published it and gives the contact the store
         did publish. A greeting, a thank-you or a goodbye on its own is recognised without a model and debits nothing
         (`usage.credits_debited: 0`).
+
+        **Passing a question to the store team.** When a `question` is one the assistant cannot answer from the store's
+        published information, the response carries `can_escalate: true` and `escalation_prompt`
+        (`Want me to pass this question to the store team?`), and `reply` ends with that sentence. Nothing is sent: the
+        shopper's yes is `POST /v1/agent/escalate`. A greeting, an `unclear` message, an order question and any message
+        answered from the store's facts or products never carries it.
 
         `suggestions` holds two or three follow-up prompts drawn from the store's live collections and the categories its
         online products are in. Each `text` can be sent back to `interpret` as it is.
@@ -12046,9 +12061,53 @@ paths:
                           - small_talk
                           - order_help
                           - unclear
+                          - product
+                          - compare
+                          - alternatives
                       reply:
                         type: string
                         description: Present when `intent` is not `shop`. Composed only from what the store has published.
+                      can_escalate:
+                        type: boolean
+                        description: Present and `true` when the assistant cannot answer a store question and the shopper may choose to pass it to the store team with `POST /v1/agent/escalate`. Absent otherwise.
+                      escalation_prompt:
+                        type: string
+                        description: With `can_escalate`, the sentence that offers the hand-off. It is also the last sentence of `reply`, so a client that shows `reply` and a button needs no second line.
+                      products:
+                        type: array
+                        description: The store's products the message names, for the `product`, `compare` and `alternatives` intents.
+                        items:
+                          type: object
+                          required:
+                            - product_id
+                            - name
+                          properties:
+                            product_id:
+                              type: string
+                              format: uuid
+                            name:
+                              type: string
+                            price:
+                              type: number
+                            currency:
+                              type: string
+                            in_stock:
+                              type: boolean
+                            total_stock:
+                              type: integer
+                            rating:
+                              type: object
+                              properties:
+                                average:
+                                  type: number
+                                count:
+                                  type: integer
+                      alternatives_mode:
+                        type: string
+                        description: With the `alternatives` intent.
+                        enum:
+                          - similar
+                          - cheaper
                       suggestions:
                         type: array
                         description: Two or three follow-up prompts from the store's live collections and categories; empty when the store has neither.
@@ -13211,6 +13270,8 @@ paths:
         `in_stock`, or `same_spec` (matching every specification both products publish, ignoring identity
         fields such as model). Candidates come from the store's recommendations where available
         (`basis: recommendations`), otherwise from the same subcategory or category (`basis: same_category`).
+        Every `price`, and the comparison behind `cheaper`, is the shopper price with the store's active dynamic pricing
+        applied, as on `POST /v1/agent/search`.
 
         With a marketplace operator key the alternatives come from any seller of that marketplace — the same
         subcategory first, then the same category — and each names its seller (`merchant_store_id`,
@@ -13464,6 +13525,170 @@ paths:
           $ref: '#/components/responses/AgentRateLimitError'
         '500':
           $ref: '#/components/responses/ServerError'
+  /v1/agent/escalate:
+    post:
+      operationId: escalateQuestion
+      tags:
+        - Agent
+      summary: Pass a question to the store team
+      description: |-
+        Passes a question the shopping assistant could not answer to the store's team, as a message thread the merchant
+        sees in their inbox and is notified about. It is the shopper's choice and is never sent automatically:
+        `POST /v1/agent/interpret` offers it (`can_escalate: true`), and this call is made only after the shopper agrees.
+
+        The request must carry `confirm: true`, the shopper's own words in `message`, and a way to reach them: a signed-in
+        shopper's credential (their account email is used), or a valid `email` for a guest. A credential that does not
+        verify is refused with `401`; it is never treated as a guest.
+
+        A shopper may pass on at most **2 questions in 24 hours per email address and 2 per network address** at a store,
+        and a store accepts at most **10 a day** across all shoppers. The same
+        question sent again from the same email or address within 24 hours is accepted and not sent a second time. Past
+        a limit the answer is `429 escalation_limit_reached`; it never says which limit applied, and a repeated question
+        answers exactly as a new one does.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: x-auth-token
+          in: header
+          required: false
+          schema:
+            type: string
+          description: A signed-in shopper. Customer session token from `POST /v1/auth/login` or `POST /v1/auth/verify-otp`. At most one of `x-auth-token`, `x-external-auth`, or `x-idp-token`.
+        - name: x-external-auth
+          in: header
+          required: false
+          schema:
+            type: string
+          description: A bring-your-own-auth assertion identifying the shopper. At most one of `x-auth-token`, `x-external-auth`, or `x-idp-token`.
+        - name: x-idp-token
+          in: header
+          required: false
+          schema:
+            type: string
+          description: A raw token from the store's own identity provider. At most one of `x-auth-token`, `x-external-auth`, or `x-idp-token`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - confirm
+                - message
+              properties:
+                confirm:
+                  type: boolean
+                  enum:
+                    - true
+                  description: The shopper's explicit agreement to pass the question on. Any other value is refused with `400 confirmation_required`.
+                message:
+                  type: string
+                  minLength: 3
+                  maxLength: 2000
+                  description: The shopper's question, in their own words.
+                email:
+                  type: string
+                  format: email
+                  maxLength: 254
+                  description: Where the store team replies. Required unless the shopper is signed in; a signed-in shopper's account email is used instead.
+                name:
+                  type: string
+                  maxLength: 120
+            example:
+              confirm: true
+              message: Do you ship pianos to Alaska?
+              email: shopper@example.com
+      responses:
+        '200':
+          description: The question was passed to the store team (or the same question had already been passed on).
+          headers:
+            Tybrite-Environment:
+              $ref: '#/components/headers/TybriteEnvironment'
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                  - evidence
+                  - computed_at
+                  - environment
+                properties:
+                  data:
+                    type: object
+                    required:
+                      - received
+                      - message
+                    properties:
+                      received:
+                        type: boolean
+                      message:
+                        type: string
+                  evidence:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        source:
+                          type: string
+                        field:
+                          type: string
+                  computed_at:
+                    type: string
+                    format: date-time
+                  currency:
+                    type:
+                      - string
+                      - 'null'
+                  environment:
+                    type: string
+                    enum:
+                      - production
+                      - sandbox
+              example:
+                data:
+                  received: true
+                  message: Thanks. Your question has been passed to the store team, who will reply by email.
+                evidence:
+                  - source: messaging
+                    field: thread
+                computed_at: '2026-12-05T10:00:00.000Z'
+                currency: null
+                environment: production
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ScopeForbiddenError'
+        '429':
+          description: A limit was reached (`escalation_limit_reached`), or the shopper's assistant budget was (`agent_rate_limited`).
+          headers:
+            Tybrite-Environment:
+              $ref: '#/components/headers/TybriteEnvironment'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: escalation_limit_reached
+                  message: The store team cannot take another question through the assistant right now. Please use the store's contact details instead.
+        '500':
+          $ref: '#/components/responses/ServerError'
+        '503':
+          description: The question could not be passed on. Nothing was sent; try again shortly.
+          headers:
+            Tybrite-Environment:
+              $ref: '#/components/headers/TybriteEnvironment'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: server_error
+                  message: The question could not be passed on right now. Please try again shortly.
   /v1/agent/quote:
     post:
       operationId: quote
@@ -44850,17 +45075,17 @@ components:
         Using a publishable key for restricted operations returns 403 Forbidden.
 
         **Limited publishable keys:**
-        A publishable key can be limited to the products that carry one tag (for example `starter:jewellery`), created from
-        the store's Developers page. The limit applies to the key, never to the shopper: shopper sign-up and sign-in stay store-wide.
+        A publishable key can be limited to the products that carry any of a small number of tags (for example `starter:jewellery`),
+        created from the store's Developers page, on the Storefront keys tab. A product is inside the slice when it carries at least one of the key's tags. The limit applies to the key, never to the shopper: shopper sign-up and sign-in stay store-wide.
         - Reads return only the slice: products (with their facets, filters, search, brands and specifications), categories and
-          subcategories that hold in-slice products, collections, promotions, posts and lookbooks that carry the tag, reviews of
+          subcategories that hold in-slice products, collections, promotions, posts and lookbooks that carry one of the tags, reviews of
           in-slice products, prices, discovery lists and the store information summary, with every count computed on the slice.
           A product outside the slice answers `404`, as if it did not exist.
         - A write that names a product or variant outside the slice (adding to the cart or wishlist, reserving stock, an order line,
           a review, a promotion calculation, a storefront event) answers `403` with the error code `out_of_scope`, and nothing is
           written or reserved. An order is refused as a whole.
         - A route that carries no slice behaviour is not available to the key: it answers `403` with `endpoint_not_allowed`.
-        - Orders placed through such a key record the tag on the order's attribution as `key_scope`.
+        - Orders placed through such a key record its tags on the order's attribution as `key_scopes` (a list); a key limited to one tag also records it as `key_scope`.
         - Secret keys and connected-app keys cannot be limited.
         - Responses are cached per key limit: a limited key never receives a response cached for the whole store, and the reverse.
   schemas:
@@ -54899,7 +55124,7 @@ components:
               code: subscription_expired
               message: This store's subscription is not active
     CustomerForbiddenError:
-      description: Insufficient permissions for this key. A GC Connect key that was not granted the operation's scope (for example `agent:read` or `orders:write`) receives `insufficient_scope`, and the message names the scope. A request that needs a secret key (a publishable key on a write, whatever scopes it holds), or a marketplace operator key calling a single-store operation, receives `forbidden`. A store whose plan does not include the feature the route belongs to receives `feature_not_available`, whatever the key. A publishable key limited to the products that carry one tag receives `out_of_scope` for a product, variant, promotion or review outside its slice, and `endpoint_not_allowed` on a route that has no slice behaviour. A request that identifies a customer (`x-auth-token`, `x-external-auth` or `x-idp-token`) whose account has been closed receives `account_closed`.
+      description: Insufficient permissions for this key. A GC Connect key that was not granted the operation's scope (for example `agent:read` or `orders:write`) receives `insufficient_scope`, and the message names the scope. A request that needs a secret key (a publishable key on a write, whatever scopes it holds), or a marketplace operator key calling a single-store operation, receives `forbidden`. A store whose plan does not include the feature the route belongs to receives `feature_not_available`, whatever the key. A publishable key limited to the products that carry any of its tags receives `out_of_scope` for a product, variant, promotion or review outside its slice, and `endpoint_not_allowed` on a route that has no slice behaviour. A request that identifies a customer (`x-auth-token`, `x-external-auth` or `x-idp-token`) whose account has been closed receives `account_closed`.
       headers:
         Tybrite-Environment:
           $ref: '#/components/headers/TybriteEnvironment'
@@ -54927,7 +55152,7 @@ components:
                   code: feature_not_available
                   message: Smart Search is not available for this store.
             out_of_scope:
-              summary: A publishable key limited to one tag named a product outside its slice
+              summary: A publishable key limited to part of the catalogue named a product outside its slice
               value:
                 error:
                   code: out_of_scope
@@ -54939,7 +55164,7 @@ components:
                   code: account_closed
                   message: This customer account has been closed.
     ScopeForbiddenError:
-      description: Insufficient permissions for this key. A GC Connect key that was not granted the operation's scope (for example `agent:read` or `orders:write`) receives `insufficient_scope`, and the message names the scope. A request that needs a secret key (a publishable key on a write, whatever scopes it holds), or a marketplace operator key calling a single-store operation, receives `forbidden`. A store whose plan does not include the feature the route belongs to receives `feature_not_available`, whatever the key. A publishable key limited to the products that carry one tag receives `out_of_scope` for a product, variant, promotion or review outside its slice, and `endpoint_not_allowed` on a route that has no slice behaviour.
+      description: Insufficient permissions for this key. A GC Connect key that was not granted the operation's scope (for example `agent:read` or `orders:write`) receives `insufficient_scope`, and the message names the scope. A request that needs a secret key (a publishable key on a write, whatever scopes it holds), or a marketplace operator key calling a single-store operation, receives `forbidden`. A store whose plan does not include the feature the route belongs to receives `feature_not_available`, whatever the key. A publishable key limited to the products that carry any of its tags receives `out_of_scope` for a product, variant, promotion or review outside its slice, and `endpoint_not_allowed` on a route that has no slice behaviour.
       headers:
         Tybrite-Environment:
           $ref: '#/components/headers/TybriteEnvironment'
@@ -54967,7 +55192,7 @@ components:
                   code: feature_not_available
                   message: Smart Search is not available for this store.
             out_of_scope:
-              summary: A publishable key limited to one tag named a product outside its slice
+              summary: A publishable key limited to part of the catalogue named a product outside its slice
               value:
                 error:
                   code: out_of_scope
