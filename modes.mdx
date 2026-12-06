@@ -46,12 +46,50 @@ and the one most integrations target. It adds nothing on top of the shared core:
 storefront uses the shared services directly with the merchant's own key.
 
 ### Marketplace
-A marketplace aggregates many independent merchants into one shopping experience. It authenticates
-with a single **marketplace operator key**; the standard catalog reads automatically span every active
-merchant (each result stamped with the merchant it came from), a single cart can hold items from
-several merchants, and one payment is split to each merchant automatically after checkout.
 
-Mode-specific surface: **`client.marketplace`** — see the
+A marketplace aggregates many independent merchants into one shopping experience: a unified catalogue,
+a single cart that can hold items from several merchants, and one payment that is split to each merchant
+after checkout. It authenticates with a **marketplace key**, and the key decides which marketplace a call
+reads. Galactic Core is the infrastructure underneath; each marketplace is run by its own operator.
+There are two kinds, and the API treats them identically.
+
+<CardGroup cols={2}>
+  <Card title="Canonical marketplace (open)" icon="shop">
+    Run by a marketplace operator on a dedicated deployment of its own, with its own operator console
+    and capacity sized to its traffic. Any business may apply to sell; the operator reviews each
+    application and product listing before it appears.
+  </Card>
+  <Card title="Mini marketplace (agency)" icon="store">
+    Run by an agency from its Agency Center, on shared infrastructure. It is closed: its sellers are
+    the stores that agency already runs and nobody else, and the agency settles sales on its own
+    payment account.
+  </Card>
+</CardGroup>
+
+**What is the same.** Both serve the same storefront experience through the same catalogue, cart,
+search, recommendation and checkout endpoints: one cart across merchants and an automatic split of
+each payment. Each result carries the merchant it came from, a cart groups its lines by merchant, and a
+paid order fans out into one order per merchant. A call returns only the marketplace its key belongs to:
+a mini marketplace key never reads a canonical marketplace's catalogue, and the reverse holds.
+
+**What differs.** Who can sell, and how much room the marketplace needs.
+
+| | Canonical marketplace (open) | Mini marketplace (agency) |
+|---|---|---|
+| Infrastructure | A dedicated deployment for that marketplace | Shared infrastructure, alongside the agency's other stores |
+| Operated from | Its own operator console | The agency's Agency Center |
+| Who sells | Any business the operator approves | Only the stores the agency runs |
+| How a seller joins | Application and listing review by the operator | Included when the agency onboards the merchant, unless the merchant leaves; an agency may instead review requests to join |
+| Who sets commission and payout terms | The marketplace operator | The agency, as a flat rate, tiers by value, or a rate per category or merchant |
+| Who receives shopper payments | The operator's payment account | The agency's own payment account; each seller is paid their share and the agency keeps its commission |
+| Storefront and brand | The operator's | The agency's, on its own domain |
+| Cost | A licence plus a one-time deployment, quoted with it | The agency's marketplace licence, shown in the Agency Center |
+
+A merchant on a mini marketplace keeps its own storefront. The same store sells in both places
+from one catalogue and one stock pool, and orders from each arrive in the same orders list.
+Leaving the marketplace removes the merchant's products from it and changes nothing else.
+
+Mode-specific surface: **`client.marketplace`**, see the
 [Marketplace service](/sdk/api-reference/classes/MarketplaceService).
 
 ### B2B (Wholesale)
@@ -88,10 +126,10 @@ Mode-specific surface: **`client.b2B`** — see the
 
 <Note>
   Marketplace and wholesale sit at different levels. A marketplace is a storefront that merchants
-  belong to: a single operator key spans every merchant behind one storefront, and a deployment may
-  carry more than one such storefront. Wholesale is a property of the individual store, which is why
-  retail and wholesale stores can share one deployment and why `commerce_model` is read per store
-  rather than per deployment.
+  belong to: a single marketplace key spans every merchant behind that storefront, and a deployment may
+  carry more than one such storefront, each with its own sellers, commission rules and payment
+  account. Wholesale is a property of the individual store, which is why retail and wholesale stores
+  can share one deployment and why `commerce_model` is read per store rather than per deployment.
 </Note>
 
 ## Where to go next
