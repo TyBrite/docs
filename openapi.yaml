@@ -1456,11 +1456,24 @@ paths:
                           latitude: 40.6907
                           longitude: -73.9956
                           hours: Mon–Sat 10:00–19:00
+                          note: Mon–Sat 10:00–19:00
+                          hours_mode: inherit
+                          open_now: true
+                          next_open_time: null
                           pickup_fee: 0
                           minimum_order: null
                           ready_text: Ready in 2 hours
                           instructions: Collect from the counter at the back of the store.
                       has_free_shipping_threshold: true
+                      delivery_days:
+                        mode: inherit
+                        weekdays:
+                          - 1
+                          - 2
+                          - 3
+                          - 4
+                          - 5
+                          - 6
                     cms:
                       posts:
                         total: 2
@@ -5766,11 +5779,21 @@ paths:
             Creating an order as already paid also checks the payment: the verified payment belongs to another order, is in another currency, or its `payment_reference` is already attached to another order of the store (`payment_order_mismatch`, `payment_currency_mismatch`, `payment_reference_in_use`). No order is created. The payment method must also be in the mode of the key's environment: a live order is never marked paid by a payment made on test credentials (`provider_not_live`), and a sandbox order is never checked against live credentials (`provider_not_test_mode`).
             A `subscribe_save` order without a `customer_id` is refused with `account_required`: a subscription needs a signed-in shopper, so have the shopper sign in or create an account and send their `customer_id`. A free order (`total_amount` 0) without a signed-in shopper is refused the same way.
             An event ticket that cannot be bought is refused with `ticket_sale_closed` (sales not open or closed), `ticket_event_ended`, or `insufficient_stock` (the ticket type is sold out or the venue is full); `not_available` marks an item the store can no longer sell. A gift card that has less available than the order needs, because another checkout is using it, is refused with `gift_card_unavailable`; the card is held for an order until it is paid or closed unpaid. A campaign whose budget no longer covers the order's discount, because other open orders have reserved it, is refused with `campaign_budget_exhausted`; re-price the cart and send the order again.
+            A store that has chosen not to take orders while it is closed refuses an order placed outside its opening hours with `store_closed`. For a pickup order the hours are those of the pickup location. `details.next_open_time` is the local time the store next opens today, when it does. No order is created and nothing is held.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               examples:
+                store_closed:
+                  summary: The store is closed and is not taking orders
+                  value:
+                    error:
+                      code: store_closed
+                      message: Store opens at 09:00:00
+                      details:
+                        next_open_time: '09:00:00'
+                        location_id: null
                 idempotency_key_reused:
                   summary: Idempotency-Key reused with a different request
                   value:
@@ -35923,6 +35946,10 @@ paths:
                     latitude: 40.6907
                     longitude: -73.9956
                     hours: Mon–Sat 10:00–19:00
+                    note: Mon–Sat 10:00–19:00
+                    hours_mode: inherit
+                    open_now: true
+                    next_open_time: null
                     pickup_fee: 0
                     minimum_order: null
                     ready_text: Ready in 2 hours
@@ -36146,6 +36173,10 @@ paths:
                           latitude: 40.6907
                           longitude: -73.9956
                           hours: Mon–Sat 10:00–19:00
+                          note: Mon–Sat 10:00–19:00
+                          hours_mode: inherit
+                          open_now: true
+                          next_open_time: null
                           instructions: Collect from the counter at the back of the store.
                           distance_meters: 3412.57
                     cheapest_option:
@@ -36208,6 +36239,10 @@ paths:
                           latitude: 40.6907
                           longitude: -73.9956
                           hours: Mon–Sat 10:00–19:00
+                          note: Mon–Sat 10:00–19:00
+                          hours_mode: inherit
+                          open_now: true
+                          next_open_time: null
                           instructions: Collect from the counter at the back of the store.
                           distance_meters: 1146320.4
                     fulfilled_from: null
@@ -36590,6 +36625,18 @@ paths:
           description: |
             A store the consent screen preselects. Honoured only when the signed-in user owns that store;
             otherwise ignored.
+        - name: offer_limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            enum:
+              - 1
+          description: |
+            Pass `1` to have the consent screen offer the merchant an optional step that limits the storefront to
+            products they choose. The step is offered only for a store connection that includes `products:read`.
+            When the merchant takes it, the token response carries `limited_pk`, a publishable key that reads and
+            shops only those products. Without it, or when the merchant skips the step, the response is unchanged.
       responses:
         '200':
           description: Request is valid — consent page can render
@@ -36695,6 +36742,30 @@ paths:
                     request includes the sign-in scopes or `team:read`, the signed-in user must own the store;
                     otherwise `403 access_denied` is returned.
                   example: 550e8400-e29b-41d4-a716-446655440000
+                limit:
+                  type: object
+                  description: |
+                    Store connections only. Limits the storefront to chosen products: a limited publishable key is
+                    made for this connection and returned in the token response. The person must be allowed to manage
+                    the store's products when `product_ids` is given, and the connection must include `products:read`.
+                    The key ends with the connection.
+                  properties:
+                    name:
+                      type: string
+                      maxLength: 100
+                      description: Names the limited storefront; required with `product_ids`.
+                      example: Autumn gifts
+                    product_ids:
+                      type: array
+                      items:
+                        type: string
+                        format: uuid
+                      description: The products the storefront shows.
+                    tags:
+                      type: array
+                      items:
+                        type: string
+                      description: Product tags the store already uses; a product with any of them is shown too.
       responses:
         '200':
           description: Authorization approved — redirect the browser to `redirect_to`
@@ -37002,6 +37073,7 @@ paths:
                     connected_at: '2026-05-28T10:00:00Z'
                     last_used_at: '2026-05-28T14:30:00Z'
                     pair_id: 550e8400-e29b-41d4-a716-446655440000
+                    limited_tags: null
         '400':
           $ref: '#/components/responses/BadRequestError'
         '401':
@@ -43531,7 +43603,10 @@ paths:
         operator key.**
 
         This is fire-and-forget: fire one `impression` per placement when it becomes visible, and a
-        `click` when the shopper clicks it. Pass the `booking_id` from the placement you rendered.
+        `click` when the shopper clicks it. Pass the placement's `impression_token` as `token`: it
+        proves the placement was served, names the placement the event belongs to, and counts once per
+        event type, so a repeated or invented beacon is not recorded. A click is accepted only after
+        the impression for the same token was recorded.
 
         The response returns `202 Accepted` with `billable` indicating whether the event counted
         toward billing after de-duplication and invalid-traffic filtering. This is informational —
@@ -43545,13 +43620,16 @@ paths:
             schema:
               type: object
               required:
-                - booking_id
+                - token
                 - event_type
               properties:
+                token:
+                  type: string
+                  description: The `impression_token` returned with the placement. A missing, altered or expired token answers `400 invalid_request`.
                 booking_id:
                   type: string
                   format: uuid
-                  description: The placement's identifier, taken from the slot response.
+                  description: Optional — the placement's identifier; when sent it must match the token.
                 event_type:
                   type: string
                   enum:
@@ -43569,13 +43647,13 @@ paths:
               impression:
                 summary: Impression beacon
                 value:
-                  booking_id: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+                  token: eyJiIjoiN2M5ZTY2NzktNzQyNS00MGRlLTk0NGItZTA3ZmMxZjkwYWU3In0.q3Zk1b0
                   event_type: impression
                   session_id: sess_abc123
               click:
                 summary: Click beacon
                 value:
-                  booking_id: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+                  token: eyJiIjoiN2M5ZTY2NzktNzQyNS00MGRlLTk0NGItZTA3ZmMxZjkwYWU3In0.q3Zk1b0
                   event_type: click
                   product_id: 715b8c10-eb11-4289-8c0e-2966e78cf9a5
                   session_id: sess_abc123
@@ -43598,6 +43676,131 @@ paths:
           $ref: '#/components/responses/UnauthorizedError'
         '403':
           $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /v1/marketplace/sponsored-products:
+    get:
+      operationId: getSponsoredProducts
+      tags:
+        - Marketplace
+      summary: Get sponsored products for a search, category or product page
+      description: |
+        Runs one auction over the marketplace's always-on Sponsored Products campaigns and returns the
+        winning products in rank order. Rank combines the seller's bid, how relevant the product is to
+        what the shopper asked for or is viewing, and its expected click-through; each winner pays the
+        least that still beats the next position, never more than its bid. **Requires a marketplace
+        operator key.**
+
+        Provide exactly one context: `q` (the shopper's search words), `product_id` (a product page) or
+        `category_id` (a category listing). The list is empty until the marketplace turns the auction on.
+        Render each item with its `disclosure_label` among your organic results, and log beacons with
+        `POST /v1/marketplace/ad-events`, sending the item's `impression_token` as `token` and the
+        `product_id` it shows.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: The shopper's search words (search results).
+          schema:
+            type: string
+            maxLength: 200
+        - name: category_id
+          in: query
+          required: false
+          description: The category being listed (category results).
+          schema:
+            type: string
+            format: uuid
+        - name: product_id
+          in: query
+          required: false
+          description: The product being viewed (product page); never returned as its own ad.
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          required: false
+          description: Maximum number of sponsored products, capped by the marketplace's ad-load setting.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+        - name: session_id
+          in: query
+          required: false
+          description: Optional opaque shopper session identifier; limits how often one shopper sees the same ad.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The sponsored products, best position first. May be empty.
+          headers:
+            Tybrite-Environment:
+              $ref: '#/components/headers/TybriteEnvironment'
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - surface
+                  - items
+                properties:
+                  surface:
+                    type: string
+                    enum:
+                      - search
+                      - category
+                      - pdp
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                        - product_id
+                        - merchant_store_id
+                        - position
+                        - sponsored
+                        - disclosure_label
+                        - impression_token
+                      properties:
+                        product_id:
+                          type: string
+                          format: uuid
+                        merchant_store_id:
+                          type: string
+                          format: uuid
+                        position:
+                          type: integer
+                          minimum: 1
+                        sponsored:
+                          type: boolean
+                          enum:
+                            - true
+                        disclosure_label:
+                          type: string
+                        impression_token:
+                          type: string
+                          description: Send as `token` with each beacon for this item.
+              example:
+                surface: search
+                items:
+                  - product_id: 715b8c10-eb11-4289-8c0e-2966e78cf9a5
+                    merchant_store_id: 3f1a2b4c-1111-2222-3333-444455556666
+                    position: 1
+                    sponsored: true
+                    disclosure_label: Sponsored
+                    impression_token: eyJiIjoiN2M5ZTY2NzktNzQyNS00MGRlLTk0NGItZTA3ZmMxZjkwYWU3In0.q3Zk1b0
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
         '500':
           $ref: '#/components/responses/ServerError'
   /v1/marketplace/collections:
@@ -45335,7 +45538,33 @@ components:
             - string
             - 'null'
           example: Mon–Sat 10:00–19:00
-          description: Opening hours, as the store wrote them.
+          description: The store's note about this location's hours. Identical to `note`; the opening hours that decide orders are `hours_mode`, `open_now` and `next_open_time`.
+        note:
+          type:
+            - string
+            - 'null'
+          example: Mon–Sat 10:00–19:00
+          description: The store's free-text note for shoppers about this location's hours. It is for display and decides nothing.
+        hours_mode:
+          type: string
+          enum:
+            - inherit
+            - custom
+            - always
+          example: inherit
+          description: '`inherit` follows the storefront''s opening hours and closures, `custom` has hours of its own, `always` is open 24 hours.'
+        open_now:
+          type:
+            - boolean
+            - 'null'
+          example: true
+          description: Whether the location is open at the time of the request, or null when that could not be worked out. The response is cached for a short time, so treat it as a guide; an order is checked when it is placed.
+        next_open_time:
+          type:
+            - string
+            - 'null'
+          example: '09:00:00'
+          description: The local time the location next opens today, or null when it does not open again today.
         pickup_fee:
           type: number
           format: float
@@ -46097,6 +46326,23 @@ components:
             has_free_shipping_threshold:
               type: boolean
               description: True when any zone, distance rate or the "everywhere else" rate is free above an order amount.
+            delivery_days:
+              type: object
+              description: The weekdays the store delivers, as used for promised delivery dates.
+              properties:
+                mode:
+                  type: string
+                  enum:
+                    - inherit
+                    - custom
+                  description: '`inherit` follows the storefront''s opening days and skips its closures; `custom` uses the store''s own days.'
+                weekdays:
+                  type: array
+                  items:
+                    type: integer
+                    minimum: 1
+                    maximum: 7
+                  description: The days in effect, 1 (Monday) to 7 (Sunday).
         cms:
           type: object
           description: CMS content overview (optional, included when requested)
@@ -52316,6 +52562,24 @@ components:
                 True when the application registered a webhook URL, so connecting also creates a webhook
                 subscription for the store (the consent screen can disclose the resulting event feed).
               example: true
+            offer_limit:
+              type: boolean
+              description: |
+                True when the consent screen offers the merchant the optional step that limits the storefront to chosen
+                products. It is offered when the request carried `offer_limit=1`, includes store scopes and includes `products:read`.
+              example: false
+            limit_options:
+              type: object
+              description: The platform limits the step respects. Present when `offer_limit` is true.
+              properties:
+                max_slice_tags:
+                  type: integer
+                  description: The most tags a limited storefront can cover on this platform.
+                  example: 3
+                max_products:
+                  type: integer
+                  description: The most products the merchant can choose at once.
+                  example: 2000
     ConnectTokenResponse:
       type: object
       description: |
@@ -52455,6 +52719,27 @@ components:
               - review.approved
               - feature.status_changed
             signing_secret: 4f2a...c0de
+        limited_pk:
+          type: string
+          description: |
+            Present only when the merchant limited the storefront to chosen products while approving the connection.
+            A publishable key that reads and shops only those products (and the offers, posts and reviews that belong
+            to them); use it for the storefront's catalogue reads instead of `pk`. It is returned only once, and it is
+            revoked together with the connection. Orders placed with the secret key of a limited connection are held to
+            the same products: an order line outside them is refused with `403 out_of_scope`.
+          example: tybrite_pk_live_...
+        limited_key_id:
+          type: string
+          format: uuid
+          description: The id of `limited_pk`. Present with it.
+          example: 880b9511-f30c-52e5-b827-557766553333
+        limited_tags:
+          type: array
+          items:
+            type: string
+          description: The product tags `limited_pk` is limited to. Present with it.
+          example:
+            - autumn-gifts
     ConnectSession:
       type: object
       required:
@@ -52518,6 +52803,15 @@ components:
           format: uuid
           description: Key pair identifier. Use this to revoke via `POST /v1/connect/revoke`.
           example: 550e8400-e29b-41d4-a716-446655440000
+        limited_tags:
+          type:
+            - array
+            - 'null'
+          items:
+            type: string
+          description: The product tags the merchant limited this connection's storefront to, or null when it sees the whole catalogue.
+          example:
+            - autumn-gifts
     StorefrontSite:
       type: object
       required:
@@ -54415,7 +54709,10 @@ components:
         booking_id:
           type: string
           format: uuid
-          description: Identifier for this placement. Pass it back when logging impression and click beacons for this placement.
+          description: Identifier for this placement.
+        impression_token:
+          type: string
+          description: 'Present on a sponsored placement. Proof that this placement was served: send it back as `token` with each impression and click beacon for the placement. A beacon without a valid, unexpired token is refused, and each token counts once as an impression and once as a click.'
         merchant_store_id:
           type: string
           format: uuid
