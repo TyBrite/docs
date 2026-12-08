@@ -43678,6 +43678,934 @@ paths:
           $ref: '#/components/responses/ForbiddenError'
         '500':
           $ref: '#/components/responses/ServerError'
+  /v1/marketplace/b2b/buyer-application:
+    post:
+      operationId: applyMarketplaceB2bBuyer
+      tags:
+        - Marketplace
+      summary: Apply to buy wholesale on the marketplace
+      description: |
+        Records the signed-in shopper's business as a buyer on the wholesale marketplace. Depending on the marketplace's
+        setting the business is approved by the marketplace (`approval: operator`, the default; `status` is `pending`
+        until then), approved at once (`auto`), or approved by each supplier at its first order (`supplier`).
+        Applying again answers with the existing application and changes nothing (`200`, `created: false`).
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/MarketplaceShopperToken'
+        - $ref: '#/components/parameters/MarketplaceExternalAuth'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - company_name
+              properties:
+                company_name:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+                tax_id:
+                  type:
+                    - string
+                    - 'null'
+                  maxLength: 64
+                country:
+                  type:
+                    - string
+                    - 'null'
+                  minLength: 2
+                  maxLength: 64
+            example:
+              company_name: Acme Trading
+              tax_id: GB123456789
+              country: GB
+      responses:
+        '200':
+          description: The business had already applied; the existing application is returned
+          content:
+            application/json:
+              example:
+                data:
+                  buyer_id: 5d0c1f7e-2b8a-4c3e-9f61-0a7b2c4d8e19
+                  status: pending
+                  approval: operator
+                  created: false
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/MarketplaceB2bApplication'
+        '201':
+          description: Application recorded
+          content:
+            application/json:
+              example:
+                data:
+                  buyer_id: 5d0c1f7e-2b8a-4c3e-9f61-0a7b2c4d8e19
+                  status: pending
+                  approval: operator
+                  created: true
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/MarketplaceB2bApplication'
+        '400':
+          $ref: '#/components/responses/MarketplaceB2bBadRequest'
+        '401':
+          $ref: '#/components/responses/MarketplaceB2bUnauthorized'
+        '403':
+          $ref: '#/components/responses/MarketplaceB2bForbidden'
+        '404':
+          $ref: '#/components/responses/MarketplaceB2bNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+  /v1/marketplace/b2b/buyer:
+    get:
+      operationId: getMarketplaceB2bBuyer
+      tags:
+        - Marketplace
+      summary: Get the buyer's application and supplier terms
+      description: |
+        Returns the signed-in shopper's business on this marketplace: its application status and, for every supplier it
+        has dealt with, the terms that supplier gives it (payment terms, credit limit and the credit still available,
+        whether the supplier has the account on hold). A supplier's terms start with no credit until the supplier grants it.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/MarketplaceShopperToken'
+        - $ref: '#/components/parameters/MarketplaceExternalAuth'
+      responses:
+        '200':
+          description: The buyer
+          content:
+            application/json:
+              example:
+                data:
+                  id: 5d0c1f7e-2b8a-4c3e-9f61-0a7b2c4d8e19
+                  company_name: Acme Trading
+                  tax_id: GB123456789
+                  country: GB
+                  status: approved
+                  applied_at: '2026-12-08T09:00:00+00:00'
+                  decided_at: '2026-12-08T10:00:00+00:00'
+                  reason: null
+                  suppliers:
+                    - store_id: aa111111-1111-4111-8111-111111111111
+                      store_name: Northern Supply
+                      payment_terms: net30
+                      credit_limit: 5000
+                      credit_available: 4100
+                      on_hold: false
+                      checkout_policy: terms
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/MarketplaceB2bBuyer'
+        '401':
+          $ref: '#/components/responses/MarketplaceB2bUnauthorized'
+        '403':
+          $ref: '#/components/responses/MarketplaceB2bForbidden'
+        '404':
+          $ref: '#/components/responses/MarketplaceB2bNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+  /v1/marketplace/b2b/prices:
+    post:
+      operationId: getMarketplaceB2bPrices
+      tags:
+        - Marketplace
+      summary: Price a wholesale basket
+      description: |
+        Returns, per line, the price the buyer would pay each supplier and whether the line can be ordered as it stands.
+        An approved buyer gets the price its own terms with the supplier give it (its assigned price list, then its tier,
+        then the supplier's default wholesale list); before its first order with a supplier, the supplier's default
+        wholesale list. A guest, or a business not yet approved, sees prices only where the marketplace shows prices to
+        guests, and then only the default wholesale list; `prices_visible` says which. Nothing is created.
+
+        A line that cannot be ordered carries `purchasable: false` and a `reason`: `variant_unavailable` (not sold on this
+        marketplace), `sign_in_to_see_prices`, `buyer_not_approved`, `not_priced`, `currency_mismatch`, `buyer_on_hold`,
+        `below_moq`, `pack_size`, `above_max_quantity`. The same variant twice is one line with the quantities added.
+        `suppliers` gives each supplier's subtotal of the priced lines and whether it is below the marketplace's minimum
+        order value. Accepts a publishable key.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/MarketplaceShopperTokenOptional'
+        - $ref: '#/components/parameters/MarketplaceExternalAuth'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MarketplaceB2bLines'
+            example:
+              lines:
+                - variant_id: ab8411a6-06bf-4383-ae14-a4800ec02005
+                  quantity: 12
+      responses:
+        '200':
+          description: Prices
+          content:
+            application/json:
+              example:
+                data:
+                  currency: USD
+                  prices_visible: true
+                  buyer_status: approved
+                  min_order_value: 500
+                  lines:
+                    - variant_id: ab8411a6-06bf-4383-ae14-a4800ec02005
+                      quantity: 12
+                      available: true
+                      store_id: aa111111-1111-4111-8111-111111111111
+                      store_name: Northern Supply
+                      unit_price: 75
+                      line_total: 900
+                      currency: USD
+                      source: assigned
+                      moq: 2
+                      pack_size: 1
+                      purchasable: true
+                      reason: null
+                  suppliers:
+                    - store_id: aa111111-1111-4111-8111-111111111111
+                      store_name: Northern Supply
+                      subtotal: 900
+                      below_min_order_value: false
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/MarketplaceB2bPrices'
+        '400':
+          $ref: '#/components/responses/MarketplaceB2bBadRequest'
+        '401':
+          $ref: '#/components/responses/MarketplaceB2bUnauthorized'
+        '403':
+          $ref: '#/components/responses/MarketplaceB2bForbidden'
+        '404':
+          $ref: '#/components/responses/MarketplaceB2bNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+  /v1/marketplace/b2b/checkout:
+    post:
+      operationId: marketplaceB2bCheckout
+      tags:
+        - Marketplace
+      summary: Place a wholesale order across suppliers
+      description: |
+        Places one order across the marketplace's suppliers: one purchase order per supplier, each priced by that
+        supplier's terms for the buyer and settled by that supplier's policy. A supplier that takes payment now adds its
+        total to `amount_due_now`, which is charged once on the marketplace's payment account (`client_secret` confirms it
+        in the browser); a supplier on credit terms issues an invoice instead; an order over the buyer's approval
+        threshold waits for the buyer's approver.
+
+        All or nothing: if any supplier cannot take its part (no wholesale price, below its minimum quantity, not a
+        whole number of packs, over the credit limit, below the marketplace's minimum order value, the account on hold,
+        a product no longer sold here) nothing is created and the answer is `409 checkout_blocked` with one entry per
+        supplier in `error.details.suppliers`. Requires an Idempotency-Key: the same key and lines answer with the first
+        answer (`replayed: true`); the same key with other lines is `409 idempotency_conflict`. A request may be signed
+        (X-Signature and X-Timestamp) with the marketplace's signing secret; a signature that is sent is always verified.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/MarketplaceShopperToken'
+        - $ref: '#/components/parameters/MarketplaceExternalAuth'
+        - $ref: '#/components/parameters/MarketplaceB2bIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/MarketplaceB2bLines'
+                - type: object
+                  properties:
+                    shipping_address:
+                      type:
+                        - string
+                        - 'null'
+                      maxLength: 1000
+                    note:
+                      type:
+                        - string
+                        - 'null'
+            example:
+              lines:
+                - variant_id: ab8411a6-06bf-4383-ae14-a4800ec02005
+                  quantity: 24
+                - variant_id: 6c6be067-441c-44a6-93ec-0f9f27d3129e
+                  quantity: 6
+              shipping_address: 1 Dock Road, Leeds LS1 4AP
+      responses:
+        '200':
+          description: The same Idempotency-Key and lines; the first answer is returned
+          content:
+            application/json:
+              example:
+                data:
+                  group_id: 0f3c2a51-7e4b-4c19-a2d8-5b6e9f0a1c7d
+                  group_number: MG-20261208-000123
+                  currency: USD
+                  amount_due_now: 250
+                  replayed: true
+                  payment_intent_id: pi_3QxYzAbCdEf
+                  client_secret: pi_3QxYzAbCdEf_secret_kL9m
+                  sub_orders:
+                    - store_id: aa111111-1111-4111-8111-111111111111
+                      store_name: Northern Supply
+                      purchase_order_id: 3e7a9c10-4b2d-4f8e-9a61-7c5d2b0e8f14
+                      po_number: PO-20261208-1a2b3c
+                      settlement: pay_now
+                      order_id: 8b1f6d42-0c3a-4e97-b5d8-2a9e7c4f1b60
+                      invoice_id: null
+                      amount: 250
+                      tax_amount: 0
+                      currency: USD
+                      due_date: null
+                      approval_id: null
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/MarketplaceB2bCheckout'
+        '201':
+          description: Order placed
+          content:
+            application/json:
+              example:
+                data:
+                  group_id: 0f3c2a51-7e4b-4c19-a2d8-5b6e9f0a1c7d
+                  group_number: MG-20261208-000123
+                  currency: USD
+                  amount_due_now: 250
+                  replayed: false
+                  payment_intent_id: pi_3QxYzAbCdEf
+                  client_secret: pi_3QxYzAbCdEf_secret_kL9m
+                  sub_orders:
+                    - store_id: aa111111-1111-4111-8111-111111111111
+                      store_name: Northern Supply
+                      purchase_order_id: 3e7a9c10-4b2d-4f8e-9a61-7c5d2b0e8f14
+                      po_number: PO-20261208-1a2b3c
+                      settlement: pay_now
+                      order_id: 8b1f6d42-0c3a-4e97-b5d8-2a9e7c4f1b60
+                      invoice_id: null
+                      amount: 250
+                      tax_amount: 0
+                      currency: USD
+                      due_date: null
+                      approval_id: null
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/MarketplaceB2bCheckout'
+        '400':
+          $ref: '#/components/responses/MarketplaceB2bBadRequest'
+        '401':
+          $ref: '#/components/responses/MarketplaceB2bUnauthorized'
+        '403':
+          $ref: '#/components/responses/MarketplaceB2bForbidden'
+        '404':
+          $ref: '#/components/responses/MarketplaceB2bNotFound'
+        '409':
+          $ref: '#/components/responses/MarketplaceB2bConflict'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+        '502':
+          description: The payment provider did not answer; retry with the same Idempotency-Key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v1/marketplace/b2b/rfqs:
+    post:
+      operationId: createMarketplaceB2bRfqs
+      tags:
+        - Marketplace
+      summary: Ask several suppliers for quotes
+      description: |
+        Sends one request for quote to each supplier whose products are in the lines, all sharing one `rfq_group_id`.
+        Each supplier answers with its own quote. All or nothing: a product not sold on this marketplace, or a supplier
+        that cannot take the business, creates nothing and answers `409 rfq_blocked` with one entry per supplier in
+        `error.details.suppliers`. Requires an Idempotency-Key, replayed as checkout's is.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/MarketplaceShopperToken'
+        - $ref: '#/components/parameters/MarketplaceExternalAuth'
+        - $ref: '#/components/parameters/MarketplaceB2bIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/MarketplaceB2bLines'
+                - type: object
+                  properties:
+                    note:
+                      type:
+                        - string
+                        - 'null'
+                      maxLength: 2000
+                    expires_at:
+                      type:
+                        - string
+                        - 'null'
+                      format: date-time
+                      description: When the request closes; in the future and within a year.
+            example:
+              lines:
+                - variant_id: ab8411a6-06bf-4383-ae14-a4800ec02005
+                  quantity: 500
+              note: Monthly volume; delivery to our Leeds warehouse.
+              expires_at: '2026-12-22T17:00:00Z'
+      responses:
+        '200':
+          description: The same Idempotency-Key and lines; the first answer is returned
+          content:
+            application/json:
+              example:
+                data:
+                  rfq_group_id: 7a2e4c19-3b5d-4f60-8e71-9c0d1b2a3f45
+                  replayed: true
+                  rfqs:
+                    - store_id: aa111111-1111-4111-8111-111111111111
+                      store_name: Northern Supply
+                      rfq_id: 9b1e4c22-5f3a-4d18-8e77-2a5b90c1d3ef
+                      rfq_number: RFQ-20261208-4f0c2a
+                      lines: 1
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/MarketplaceB2bRfqResult'
+        '201':
+          description: Requests sent
+          content:
+            application/json:
+              example:
+                data:
+                  rfq_group_id: 7a2e4c19-3b5d-4f60-8e71-9c0d1b2a3f45
+                  replayed: false
+                  rfqs:
+                    - store_id: aa111111-1111-4111-8111-111111111111
+                      store_name: Northern Supply
+                      rfq_id: 9b1e4c22-5f3a-4d18-8e77-2a5b90c1d3ef
+                      rfq_number: RFQ-20261208-4f0c2a
+                      lines: 1
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/MarketplaceB2bRfqResult'
+        '400':
+          $ref: '#/components/responses/MarketplaceB2bBadRequest'
+        '401':
+          $ref: '#/components/responses/MarketplaceB2bUnauthorized'
+        '403':
+          $ref: '#/components/responses/MarketplaceB2bForbidden'
+        '404':
+          $ref: '#/components/responses/MarketplaceB2bNotFound'
+        '409':
+          $ref: '#/components/responses/MarketplaceB2bConflict'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+    get:
+      operationId: listMarketplaceB2bRfqs
+      tags:
+        - Marketplace
+      summary: List the buyer's requests for quote
+      description: |
+        Returns the buyer's requests for quote on this marketplace, newest first, each with the quotes its supplier has
+        sent for it. Returns the 100 most recent requests; the list is not paginated.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/MarketplaceShopperToken'
+        - $ref: '#/components/parameters/MarketplaceExternalAuth'
+      responses:
+        '200':
+          description: Requests for quote
+          content:
+            application/json:
+              example:
+                data:
+                  - id: 9b1e4c22-5f3a-4d18-8e77-2a5b90c1d3ef
+                    rfq_number: RFQ-20261208-4f0c2a
+                    rfq_group_id: 7a2e4c19-3b5d-4f60-8e71-9c0d1b2a3f45
+                    store_id: aa111111-1111-4111-8111-111111111111
+                    store_name: Northern Supply
+                    status: open
+                    line_items:
+                      - variant_id: ab8411a6-06bf-4383-ae14-a4800ec02005
+                        quantity: 25
+                    note: Delivery to the north warehouse
+                    expires_at: '2026-12-22T00:00:00+00:00'
+                    created_at: '2026-12-08T10:30:00+00:00'
+                    updated_at: '2026-12-08T10:30:00+00:00'
+                    quotes:
+                      - id: e18980a5-a8d2-454b-9774-f302fcb2a9ea
+                        quote_number: Q-20261208-8d31b7
+                        rfq_id: 9b1e4c22-5f3a-4d18-8e77-2a5b90c1d3ef
+                        store_id: aa111111-1111-4111-8111-111111111111
+                        version: 1
+                        status: sent
+                        line_items:
+                          - variant_id: ab8411a6-06bf-4383-ae14-a4800ec02005
+                            quantity: 25
+                            unit_price: 8
+                        currency: USD
+                        subtotal: 200
+                        tax_amount: 0
+                        total: 200
+                        valid_until: '2026-12-22T00:00:00+00:00'
+                        note: null
+                        created_at: '2026-12-08T11:00:00+00:00'
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MarketplaceB2bRfq'
+        '401':
+          $ref: '#/components/responses/MarketplaceB2bUnauthorized'
+        '403':
+          $ref: '#/components/responses/MarketplaceB2bForbidden'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+  /v1/marketplace/b2b/rfqs/{id}:
+    get:
+      operationId: getMarketplaceB2bRfq
+      tags:
+        - Marketplace
+      summary: Get one request for quote
+      description: Returns one of the buyer's requests for quote with the quotes its supplier has sent for it.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/MarketplaceShopperToken'
+        - $ref: '#/components/parameters/MarketplaceExternalAuth'
+      responses:
+        '200':
+          description: The request for quote
+          content:
+            application/json:
+              example:
+                data:
+                  id: 9b1e4c22-5f3a-4d18-8e77-2a5b90c1d3ef
+                  rfq_number: RFQ-20261208-4f0c2a
+                  rfq_group_id: 7a2e4c19-3b5d-4f60-8e71-9c0d1b2a3f45
+                  store_id: aa111111-1111-4111-8111-111111111111
+                  store_name: Northern Supply
+                  status: open
+                  line_items:
+                    - variant_id: ab8411a6-06bf-4383-ae14-a4800ec02005
+                      quantity: 25
+                  note: Delivery to the north warehouse
+                  expires_at: '2026-12-22T00:00:00+00:00'
+                  created_at: '2026-12-08T10:30:00+00:00'
+                  updated_at: '2026-12-08T10:30:00+00:00'
+                  quotes:
+                    - id: e18980a5-a8d2-454b-9774-f302fcb2a9ea
+                      quote_number: Q-20261208-8d31b7
+                      rfq_id: 9b1e4c22-5f3a-4d18-8e77-2a5b90c1d3ef
+                      store_id: aa111111-1111-4111-8111-111111111111
+                      version: 1
+                      status: sent
+                      line_items:
+                        - variant_id: ab8411a6-06bf-4383-ae14-a4800ec02005
+                          quantity: 25
+                          unit_price: 8
+                      currency: USD
+                      subtotal: 200
+                      tax_amount: 0
+                      total: 200
+                      valid_until: '2026-12-22T00:00:00+00:00'
+                      note: null
+                      created_at: '2026-12-08T11:00:00+00:00'
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/MarketplaceB2bRfq'
+        '400':
+          $ref: '#/components/responses/MarketplaceB2bBadRequest'
+        '401':
+          $ref: '#/components/responses/MarketplaceB2bUnauthorized'
+        '403':
+          $ref: '#/components/responses/MarketplaceB2bForbidden'
+        '404':
+          $ref: '#/components/responses/MarketplaceB2bNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+  /v1/marketplace/b2b/quotes/{id}/accept:
+    post:
+      operationId: acceptMarketplaceB2bQuote
+      tags:
+        - Marketplace
+      summary: Accept a supplier's quote
+      description: |
+        Accepts a quote the supplier has sent. The supplier's purchase order is created and recorded on the marketplace
+        as an order of its own (`group_id`); nothing is charged now (`settlement: invoice`): the supplier confirms the
+        order and its invoice is paid through the marketplace. A quote at or over the buyer's approval threshold waits
+        for the buyer's approver (`status: approval_pending`). Accepting again answers with the same order
+        (`replayed: true`). Refused with a sentence when the quote has expired (`quote_expired`), is in another currency
+        than the marketplace's (`currency_mismatch`), is below the marketplace's minimum order value
+        (`below_min_order_value`), or can no longer be accepted (`quote_not_acceptable`).
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/MarketplaceShopperToken'
+        - $ref: '#/components/parameters/MarketplaceExternalAuth'
+      responses:
+        '200':
+          description: Accepted, or waiting for the buyer's approver
+          content:
+            application/json:
+              example:
+                data:
+                  quote_id: e18980a5-a8d2-454b-9774-f302fcb2a9ea
+                  status: accepted
+                  purchase_order_id: 3e7a9c10-4b2d-4f8e-9a61-7c5d2b0e8f14
+                  po_number: PO-20261208-5e6f7a
+                  group_id: 0f3c2a51-7e4b-4c19-a2d8-5b6e9f0a1c7d
+                  group_number: MG-20261208-000124
+                  settlement: invoice
+                  approval_id: null
+                  replayed: false
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/MarketplaceB2bQuoteAcceptance'
+        '400':
+          $ref: '#/components/responses/MarketplaceB2bBadRequest'
+        '401':
+          $ref: '#/components/responses/MarketplaceB2bUnauthorized'
+        '403':
+          $ref: '#/components/responses/MarketplaceB2bForbidden'
+        '404':
+          $ref: '#/components/responses/MarketplaceB2bNotFound'
+        '409':
+          $ref: '#/components/responses/MarketplaceB2bConflict'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+  /v1/marketplace/b2b/quotes/{id}/reject:
+    post:
+      operationId: rejectMarketplaceB2bQuote
+      tags:
+        - Marketplace
+      summary: Decline a supplier's quote
+      description: |
+        Declines a quote the supplier has sent. Declining again answers the same (`replayed: true`); an accepted quote cannot be
+        declined (`409 quote_not_open`).
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/MarketplaceShopperToken'
+        - $ref: '#/components/parameters/MarketplaceExternalAuth'
+      responses:
+        '200':
+          description: Declined
+          content:
+            application/json:
+              example:
+                data:
+                  quote_id: e18980a5-a8d2-454b-9774-f302fcb2a9ea
+                  status: rejected
+                  replayed: false
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      quote_id:
+                        type: string
+                        format: uuid
+                      status:
+                        type: string
+                        enum:
+                          - rejected
+                      replayed:
+                        type: boolean
+        '400':
+          $ref: '#/components/responses/MarketplaceB2bBadRequest'
+        '401':
+          $ref: '#/components/responses/MarketplaceB2bUnauthorized'
+        '403':
+          $ref: '#/components/responses/MarketplaceB2bForbidden'
+        '404':
+          $ref: '#/components/responses/MarketplaceB2bNotFound'
+        '409':
+          $ref: '#/components/responses/MarketplaceB2bConflict'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+  /v1/marketplace/b2b/orders:
+    get:
+      operationId: listMarketplaceB2bOrders
+      tags:
+        - Marketplace
+      summary: List the buyer's wholesale orders
+      description: |
+        Returns the buyer's orders on this marketplace, newest first, each with one purchase order per supplier.
+        Returns the 100 most recent orders; the list is not paginated.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/MarketplaceShopperToken'
+        - $ref: '#/components/parameters/MarketplaceExternalAuth'
+      responses:
+        '200':
+          description: Orders
+          content:
+            application/json:
+              example:
+                data:
+                  - id: 0f3c2a51-7e4b-4c19-a2d8-5b6e9f0a1c7d
+                    group_number: MG-20261208-000123
+                    currency: USD
+                    amount_due_now: 250
+                    payment_status: paid
+                    created_at: '2026-12-08T11:05:00+00:00'
+                    purchase_orders:
+                      - id: 3e7a9c10-4b2d-4f8e-9a61-7c5d2b0e8f14
+                        po_number: PO-20261208-1a2b3c
+                        store_id: aa111111-1111-4111-8111-111111111111
+                        store_name: Northern Supply
+                        status: confirmed
+                        line_items:
+                          - variant_id: ab8411a6-06bf-4383-ae14-a4800ec02005
+                            quantity: 24
+                            unit_price: 10
+                            line_total: 240
+                        currency: USD
+                        subtotal: 240
+                        tax_amount: 10
+                        total: 250
+                        payment_terms: prepaid
+                        quote_id: null
+                        created_at: '2026-12-08T11:05:00+00:00'
+                        updated_at: '2026-12-08T11:06:00+00:00'
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MarketplaceB2bOrder'
+        '401':
+          $ref: '#/components/responses/MarketplaceB2bUnauthorized'
+        '403':
+          $ref: '#/components/responses/MarketplaceB2bForbidden'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+  /v1/marketplace/b2b/orders/{id}:
+    get:
+      operationId: getMarketplaceB2bOrder
+      tags:
+        - Marketplace
+      summary: Get one wholesale order
+      description: Returns one of the buyer's orders on this marketplace with its purchase order per supplier.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/MarketplaceShopperToken'
+        - $ref: '#/components/parameters/MarketplaceExternalAuth'
+      responses:
+        '200':
+          description: The order
+          content:
+            application/json:
+              example:
+                data:
+                  id: 0f3c2a51-7e4b-4c19-a2d8-5b6e9f0a1c7d
+                  group_number: MG-20261208-000123
+                  currency: USD
+                  amount_due_now: 250
+                  payment_status: paid
+                  created_at: '2026-12-08T11:05:00+00:00'
+                  purchase_orders:
+                    - id: 3e7a9c10-4b2d-4f8e-9a61-7c5d2b0e8f14
+                      po_number: PO-20261208-1a2b3c
+                      store_id: aa111111-1111-4111-8111-111111111111
+                      store_name: Northern Supply
+                      status: confirmed
+                      line_items:
+                        - variant_id: ab8411a6-06bf-4383-ae14-a4800ec02005
+                          quantity: 24
+                          unit_price: 10
+                          line_total: 240
+                      currency: USD
+                      subtotal: 240
+                      tax_amount: 10
+                      total: 250
+                      payment_terms: prepaid
+                      quote_id: null
+                      created_at: '2026-12-08T11:05:00+00:00'
+                      updated_at: '2026-12-08T11:06:00+00:00'
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/MarketplaceB2bOrder'
+        '400':
+          $ref: '#/components/responses/MarketplaceB2bBadRequest'
+        '401':
+          $ref: '#/components/responses/MarketplaceB2bUnauthorized'
+        '403':
+          $ref: '#/components/responses/MarketplaceB2bForbidden'
+        '404':
+          $ref: '#/components/responses/MarketplaceB2bNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+  /v1/marketplace/b2b/invoices:
+    get:
+      operationId: listMarketplaceB2bInvoices
+      tags:
+        - Marketplace
+      summary: List the buyer's invoices from the marketplace's suppliers
+      description: |
+        Returns the invoices the marketplace's suppliers have issued to the buyer, newest first, with the amount still
+        due. `paid_through_marketplace` is true for an invoice that is paid through the marketplace. Returns the 100 most
+        recent invoices; the list is not paginated.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/MarketplaceShopperToken'
+        - $ref: '#/components/parameters/MarketplaceExternalAuth'
+      responses:
+        '200':
+          description: Invoices
+          content:
+            application/json:
+              example:
+                data:
+                  - id: c4d5e6f7-1a2b-4c3d-8e9f-0a1b2c3d4e5f
+                    invoice_number: INV-20261208-0042
+                    store_id: aa111111-1111-4111-8111-111111111111
+                    store_name: Northern Supply
+                    purchase_order_id: 3e7a9c10-4b2d-4f8e-9a61-7c5d2b0e8f14
+                    status: issued
+                    line_items:
+                      - variant_id: ab8411a6-06bf-4383-ae14-a4800ec02005
+                        quantity: 25
+                        unit_price: 8
+                        line_total: 200
+                    currency: USD
+                    amount: 200
+                    amount_paid: 0
+                    amount_due: 200
+                    tax_amount: 0
+                    due_date: '2027-01-07'
+                    paid_through_marketplace: true
+                    created_at: '2026-12-08T12:00:00+00:00'
+                    updated_at: '2026-12-08T12:00:00+00:00'
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MarketplaceB2bInvoice'
+        '401':
+          $ref: '#/components/responses/MarketplaceB2bUnauthorized'
+        '403':
+          $ref: '#/components/responses/MarketplaceB2bForbidden'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+  /v1/marketplace/b2b/invoices/{id}:
+    get:
+      operationId: getMarketplaceB2bInvoice
+      tags:
+        - Marketplace
+      summary: Get one invoice
+      description: Returns one of the buyer's invoices from a supplier on this marketplace.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/MarketplaceShopperToken'
+        - $ref: '#/components/parameters/MarketplaceExternalAuth'
+      responses:
+        '200':
+          description: The invoice
+          content:
+            application/json:
+              example:
+                data:
+                  id: c4d5e6f7-1a2b-4c3d-8e9f-0a1b2c3d4e5f
+                  invoice_number: INV-20261208-0042
+                  store_id: aa111111-1111-4111-8111-111111111111
+                  store_name: Northern Supply
+                  purchase_order_id: 3e7a9c10-4b2d-4f8e-9a61-7c5d2b0e8f14
+                  status: issued
+                  line_items:
+                    - variant_id: ab8411a6-06bf-4383-ae14-a4800ec02005
+                      quantity: 25
+                      unit_price: 8
+                      line_total: 200
+                  currency: USD
+                  amount: 200
+                  amount_paid: 0
+                  amount_due: 200
+                  tax_amount: 0
+                  due_date: '2027-01-07'
+                  paid_through_marketplace: true
+                  created_at: '2026-12-08T12:00:00+00:00'
+                  updated_at: '2026-12-08T12:00:00+00:00'
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/MarketplaceB2bInvoice'
+        '400':
+          $ref: '#/components/responses/MarketplaceB2bBadRequest'
+        '401':
+          $ref: '#/components/responses/MarketplaceB2bUnauthorized'
+        '403':
+          $ref: '#/components/responses/MarketplaceB2bForbidden'
+        '404':
+          $ref: '#/components/responses/MarketplaceB2bNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
   /v1/marketplace/sponsored-products:
     get:
       operationId: getSponsoredProducts
@@ -54787,6 +55715,594 @@ components:
         billable:
           type: boolean
           description: Whether this event counted toward billing after de-duplication and invalid-traffic filtering. Informational only — the storefront does not need to act on it.
+    MarketplaceB2bApplication:
+      type: object
+      properties:
+        buyer_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+            - pending
+            - approved
+            - rejected
+            - suspended
+        approval:
+          type: string
+          enum:
+            - operator
+            - auto
+            - supplier
+          description: Who approves a business on this marketplace.
+        created:
+          type: boolean
+          description: False when the business had already applied.
+    MarketplaceB2bBuyer:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        company_name:
+          type: string
+        tax_id:
+          type:
+            - string
+            - 'null'
+        country:
+          type:
+            - string
+            - 'null'
+        status:
+          type: string
+          enum:
+            - pending
+            - approved
+            - rejected
+            - suspended
+        applied_at:
+          type: string
+          format: date-time
+        decided_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        reason:
+          type:
+            - string
+            - 'null'
+          description: Why the application was declined or the business suspended.
+        suppliers:
+          type: array
+          items:
+            type: object
+            properties:
+              store_id:
+                type: string
+                format: uuid
+              store_name:
+                type:
+                  - string
+                  - 'null'
+              payment_terms:
+                type: string
+                example: net30
+              credit_limit:
+                type: number
+              credit_available:
+                type: number
+              on_hold:
+                type: boolean
+              checkout_policy:
+                type:
+                  - string
+                  - 'null'
+                enum:
+                  - pay_now
+                  - terms
+                  - upfront_then_terms
+                  - null
+    MarketplaceB2bLines:
+      type: object
+      required:
+        - lines
+      properties:
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items:
+            type: object
+            required:
+              - variant_id
+              - quantity
+            properties:
+              variant_id:
+                type: string
+                format: uuid
+              quantity:
+                type: integer
+                minimum: 1
+                maximum: 9999999
+    MarketplaceB2bPrices:
+      type: object
+      example:
+        currency: USD
+        prices_visible: true
+        buyer_status: approved
+        min_order_value: 500
+        lines:
+          - variant_id: ab8411a6-06bf-4383-ae14-a4800ec02005
+            quantity: 12
+            available: true
+            store_id: aa111111-1111-4111-8111-111111111111
+            store_name: Northern Supply
+            unit_price: 75
+            line_total: 900
+            currency: USD
+            source: assigned
+            moq: 2
+            pack_size: 1
+            purchasable: true
+            reason: null
+        suppliers:
+          - store_id: aa111111-1111-4111-8111-111111111111
+            store_name: Northern Supply
+            subtotal: 900
+            below_min_order_value: false
+      properties:
+        currency:
+          type: string
+          description: The marketplace's currency.
+        prices_visible:
+          type: boolean
+        buyer_status:
+          type: string
+          enum:
+            - guest
+            - pending
+            - approved
+            - rejected
+            - suspended
+        min_order_value:
+          type:
+            - number
+            - 'null'
+          description: The marketplace's minimum per supplier, before tax.
+        lines:
+          type: array
+          items:
+            type: object
+            properties:
+              variant_id:
+                type: string
+                format: uuid
+              quantity:
+                type: integer
+              available:
+                type: boolean
+              store_id:
+                type:
+                  - string
+                  - 'null'
+                format: uuid
+              store_name:
+                type:
+                  - string
+                  - 'null'
+              unit_price:
+                type:
+                  - number
+                  - 'null'
+              line_total:
+                type:
+                  - number
+                  - 'null'
+              currency:
+                type:
+                  - string
+                  - 'null'
+              source:
+                type:
+                  - string
+                  - 'null'
+                enum:
+                  - assigned
+                  - group
+                  - default
+                  - retail_fallback
+                  - null
+              moq:
+                type:
+                  - integer
+                  - 'null'
+              pack_size:
+                type:
+                  - integer
+                  - 'null'
+              purchasable:
+                type: boolean
+              reason:
+                type:
+                  - string
+                  - 'null'
+                enum:
+                  - variant_unavailable
+                  - sign_in_to_see_prices
+                  - buyer_not_approved
+                  - not_priced
+                  - currency_mismatch
+                  - buyer_on_hold
+                  - below_moq
+                  - pack_size
+                  - above_max_quantity
+                  - null
+        suppliers:
+          type: array
+          items:
+            type: object
+            properties:
+              store_id:
+                type: string
+                format: uuid
+              store_name:
+                type:
+                  - string
+                  - 'null'
+              subtotal:
+                type: number
+              below_min_order_value:
+                type: boolean
+    MarketplaceB2bCheckout:
+      type: object
+      example:
+        group_id: 0f3c2a51-7e4b-4c19-a2d8-5b6e9f0a1c7d
+        group_number: MG-20261208-000123
+        currency: USD
+        amount_due_now: 250
+        replayed: false
+        payment_intent_id: pi_3QxYzAbCdEf
+        client_secret: pi_3QxYzAbCdEf_secret_kL9m
+        sub_orders:
+          - store_id: aa111111-1111-4111-8111-111111111111
+            store_name: Northern Supply
+            purchase_order_id: 3e7a9c10-4b2d-4f8e-9a61-7c5d2b0e8f14
+            po_number: PO-20261208-1a2b3c
+            settlement: pay_now
+            order_id: 8b1f6d42-0c3a-4e97-b5d8-2a9e7c4f1b60
+            invoice_id: null
+            amount: 200
+            tax_amount: 0
+            currency: USD
+            due_date: null
+            approval_id: null
+      properties:
+        group_id:
+          type: string
+          format: uuid
+        group_number:
+          type: string
+        currency:
+          type: string
+        amount_due_now:
+          type: number
+          description: What is charged now, for the suppliers that take payment at order.
+        replayed:
+          type: boolean
+        payment_intent_id:
+          type:
+            - string
+            - 'null'
+          description: Present when something is due now.
+        client_secret:
+          type:
+            - string
+            - 'null'
+          description: Confirms the charge in the browser; present when something is due now.
+        sub_orders:
+          type: array
+          items:
+            type: object
+            properties:
+              store_id:
+                type: string
+                format: uuid
+              store_name:
+                type:
+                  - string
+                  - 'null'
+              purchase_order_id:
+                type:
+                  - string
+                  - 'null'
+                format: uuid
+              po_number:
+                type:
+                  - string
+                  - 'null'
+              settlement:
+                type:
+                  - string
+                  - 'null'
+                enum:
+                  - pay_now
+                  - terms
+                  - upfront_then_terms
+                  - approval_pending
+                  - null
+              order_id:
+                type:
+                  - string
+                  - 'null'
+                format: uuid
+              invoice_id:
+                type:
+                  - string
+                  - 'null'
+                format: uuid
+              amount:
+                type: number
+              tax_amount:
+                type: number
+              currency:
+                type: string
+              due_date:
+                type:
+                  - string
+                  - 'null'
+              approval_id:
+                type:
+                  - string
+                  - 'null'
+                format: uuid
+    MarketplaceB2bRfq:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        rfq_number:
+          type: string
+        rfq_group_id:
+          type:
+            - string
+            - 'null'
+          format: uuid
+        store_id:
+          type: string
+          format: uuid
+        store_name:
+          type:
+            - string
+            - 'null'
+        status:
+          type: string
+          enum:
+            - open
+            - quoted
+            - declined
+            - expired
+        line_items:
+          type: array
+          items:
+            type: object
+        note:
+          type:
+            - string
+            - 'null'
+        expires_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        quotes:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/B2bQuote'
+              - type: object
+                properties:
+                  store_id:
+                    type: string
+                    format: uuid
+                  note:
+                    type:
+                      - string
+                      - 'null'
+    MarketplaceB2bRfqResult:
+      type: object
+      properties:
+        rfq_group_id:
+          type: string
+          format: uuid
+        replayed:
+          type: boolean
+        rfqs:
+          type: array
+          items:
+            type: object
+            properties:
+              store_id:
+                type: string
+                format: uuid
+              store_name:
+                type:
+                  - string
+                  - 'null'
+              rfq_id:
+                type: string
+                format: uuid
+              rfq_number:
+                type: string
+              lines:
+                type: integer
+    MarketplaceB2bQuoteAcceptance:
+      type: object
+      properties:
+        quote_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+            - accepted
+            - approval_pending
+        purchase_order_id:
+          type:
+            - string
+            - 'null'
+          format: uuid
+        po_number:
+          type:
+            - string
+            - 'null'
+        group_id:
+          type:
+            - string
+            - 'null'
+          format: uuid
+        group_number:
+          type:
+            - string
+            - 'null'
+        settlement:
+          type:
+            - string
+            - 'null'
+          enum:
+            - invoice
+            - null
+        approval_id:
+          type:
+            - string
+            - 'null'
+          format: uuid
+        replayed:
+          type: boolean
+    MarketplaceB2bOrder:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        group_number:
+          type: string
+        currency:
+          type: string
+        amount_due_now:
+          type: number
+        payment_status:
+          type: string
+          enum:
+            - pending
+            - authorized
+            - paid
+            - partially_refunded
+            - refunded
+            - failed
+        created_at:
+          type: string
+          format: date-time
+        purchase_orders:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+                format: uuid
+              po_number:
+                type: string
+              store_id:
+                type: string
+                format: uuid
+              store_name:
+                type:
+                  - string
+                  - 'null'
+              status:
+                type: string
+              line_items:
+                type: array
+                items:
+                  type: object
+              currency:
+                type: string
+              subtotal:
+                type: number
+              tax_amount:
+                type: number
+              total:
+                type: number
+              payment_terms:
+                type:
+                  - string
+                  - 'null'
+              quote_id:
+                type:
+                  - string
+                  - 'null'
+                format: uuid
+              created_at:
+                type: string
+                format: date-time
+              updated_at:
+                type: string
+                format: date-time
+    MarketplaceB2bInvoice:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        invoice_number:
+          type: string
+        store_id:
+          type: string
+          format: uuid
+        store_name:
+          type:
+            - string
+            - 'null'
+        purchase_order_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+        line_items:
+          type: array
+          items:
+            type: object
+        currency:
+          type: string
+        amount:
+          type: number
+        amount_paid:
+          type: number
+        amount_due:
+          type: number
+        tax_amount:
+          type: number
+        due_date:
+          type:
+            - string
+            - 'null'
+        paid_through_marketplace:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
     MarketplaceCollection:
       type: object
       description: A merchandising section hand-picked (or auto-curated) by the marketplace operator to feature on the storefront — for example "Trending now", "Featured shops", or a seasonal promotion rail. Use these to render homepage sections.
@@ -55662,6 +57178,69 @@ components:
                     retry_after: 23
                     signed_in_limit: 12
                     sign_in_raises_limit: true
+    MarketplaceB2bBadRequest:
+      description: |
+        The request is malformed (`invalid_request`), or the key's marketplace sells retail (`wrong_commerce_model`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: wrong_commerce_model
+              message: This key belongs to a retail marketplace; wholesale endpoints need a wholesale marketplace key.
+    MarketplaceB2bUnauthorized:
+      description: A missing or invalid API key, or a missing, expired or wrongly signed shopper credential.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: unauthorized
+              message: 'A signed-in shopper is required: send x-auth-token or x-external-auth'
+    MarketplaceB2bForbidden:
+      description: |
+        A write made with a publishable key, a store key or a connected app's key (`forbidden`, `insufficient_scope`), or a
+        business that has not applied or is not approved (`buyer_not_approved`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: buyer_not_approved
+              message: This business is not approved to buy on this marketplace.
+    MarketplaceB2bNotFound:
+      description: The marketplace is not open, or the record is not the buyer's on this marketplace.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: not_found
+              message: That quote was not found.
+    MarketplaceB2bConflict:
+      description: |
+        The request cannot go through as it stands: `checkout_blocked` or `rfq_blocked` (with `error.details.suppliers`,
+        one entry per supplier: `store_id`, `store_name`, `code`, `message`), `idempotency_conflict`, `provider_not_live`,
+        or a quote that cannot be accepted or declined (`quote_expired`, `currency_mismatch`, `below_min_order_value`,
+        `quote_not_acceptable`, `quote_not_open`, `supplier_not_in_marketplace`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: checkout_blocked
+              message: Some suppliers could not take this order.
+              details:
+                suppliers:
+                  - store_id: aa111111-1111-4111-8111-111111111111
+                    store_name: Northern Supply
+                    code: below_moq
+                    message: One of these products is below the supplier's minimum order quantity.
   headers:
     TybriteEnvironment:
       description: |
@@ -55699,3 +57278,40 @@ components:
       schema:
         type: string
       example: '1762300000'
+  parameters:
+    MarketplaceShopperToken:
+      name: x-auth-token
+      in: header
+      required: false
+      description: |
+        The buyer's marketplace shopper session. Send exactly one of `x-auth-token` or `x-external-auth`; a request with both
+        is refused (`400`) and one with neither is `401`.
+      schema:
+        type: string
+    MarketplaceExternalAuth:
+      name: x-external-auth
+      in: header
+      required: false
+      description: |
+        For a marketplace that signs in its shoppers itself: an assertion signed with the marketplace's signing secret,
+        `<base64url claim>.<base64url HMAC-SHA256 of the claim>`, the claim being `{ external_id, iat, exp, email?, email_verified? }`
+        with a lifetime of at most 300 seconds. A business applying this way must carry `email`; `email_verified: true` states
+        that the marketplace has verified it, which a supplier needs before an existing customer record of that address is
+        linked to the business. Send exactly one of `x-auth-token` or `x-external-auth`.
+      schema:
+        type: string
+    MarketplaceShopperTokenOptional:
+      name: x-auth-token
+      in: header
+      required: false
+      description: The buyer's marketplace shopper session. Without it the call is a guest's.
+      schema:
+        type: string
+    MarketplaceB2bIdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Up to 200 characters. The same key and request answer with the first answer; the same key with another request is refused.
+      schema:
+        type: string
+        maxLength: 200

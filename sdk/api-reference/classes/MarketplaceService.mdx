@@ -929,6 +929,830 @@ The response is `{ recorded: true, billable }`. `billable` tells you whether the
 
 ---
 
+### `getSponsoredProducts` — sponsored products for search, category and product pages
+
+Runs one auction over the marketplace's always-on Sponsored Products campaigns and returns the winning products in rank order. Rank combines the seller's bid, how relevant the product is to what the shopper asked for or is viewing, and its expected click-through; each winner pays the least that still beats the next position, never more than its bid. The call takes the marketplace operator key and exactly one context: `q` (the shopper's search words), `productId` (a product page) or `categoryId` (a category listing). The list is empty until the marketplace turns the auction on.
+
+Each item is rendered with its `disclosure_label` among the organic results, and its impressions and clicks are logged with `logAdEvent`, sending the item's `impression_token` as `token` and the `product_id` it shows.
+
+```typescript
+const sponsored = await market.marketplace.getSponsoredProducts({
+  q: 'headphones',
+  limit: 3,
+});
+```
+
+**Response (`200`)**
+
+```json Response
+{
+  "surface": "search",
+  "items": [
+    {
+      "product_id": "715b8c10-eb11-4289-8c0e-2966e78cf9a5",
+      "merchant_store_id": "3f1a2b4c-1111-2222-3333-444455556666",
+      "position": 1,
+      "sponsored": true,
+      "disclosure_label": "Sponsored",
+      "impression_token": "eyJiIjoiN2M5ZTY2NzktNzQyNS00MGRlLTk0NGItZTA3ZmMxZjkwYWU3In0.q3Zk1b0"
+    }
+  ]
+}
+```
+
+---
+
+## Wholesale marketplaces
+
+On a **wholesale marketplace** the sellers are wholesale suppliers and the buyers are businesses. A business applies once to the marketplace, sees each supplier's price for it, places one order across several suppliers, asks suppliers for quotes, and reads its orders and invoices. Each supplier keeps its own terms with each business: its price lists and tiers, minimum quantities and pack sizes, credit limit and payment terms, and whether it takes payment at checkout or invoices on terms.
+
+- **The key.** Every method below takes the wholesale marketplace's key. A key for a retail marketplace is refused with `400 wrong_commerce_model`. Methods that create something (applying, checkout, requests for quote, accepting or declining a quote) need the **secret** key and run from the storefront's server; `getMarketplaceB2BPrices` and the reads also accept the publishable key.
+- **The buyer.** A business is identified by its shopper credential, exactly as on a retail marketplace: a shopper session (`xAuthToken`) or an assertion signed by the marketplace's own backend (`xExternalAuth`). Sending both is refused (`400`). A business applying through `xExternalAuth` carries `email` in the assertion; `email_verified: true` lets a supplier link the business to a customer record it already holds for that address.
+- **Approval.** The marketplace decides how a business is approved: by the marketplace (`approval: operator`, the default), at once (`auto`), or by each supplier at the business's first order with it (`supplier`). Until it is approved, a business reads but does not order.
+- **Money.** Every amount is in major units (`12.50`), in the marketplace's settlement currency.
+
+A typical wholesale storefront applies the business (`applyMarketplaceB2BBuyer`), shows prices as the buyer builds an order (`getMarketplaceB2BPrices`), checks out (`marketplaceB2BCheckout`) or asks for quotes instead (`createMarketplaceB2BRfqs`, then `acceptMarketplaceB2BQuote` or `rejectMarketplaceB2BQuote`), and lists the business's orders and invoices.
+
+### `applyMarketplaceB2BBuyer`
+
+Records the signed-in shopper's business as a buyer on the wholesale marketplace. Depending on the marketplace's
+setting the business is approved by the marketplace (`approval: operator`, the default; `status` is `pending`
+until then), approved at once (`auto`), or approved by each supplier at its first order (`supplier`).
+Applying again answers with the existing application and changes nothing (`200`, `created: false`).
+
+```typescript
+const result = await client.marketplace.applyMarketplaceB2BBuyer({
+  requestBody: {
+    "company_name": "Acme Trading",
+    "tax_id": "GB123456789",
+    "country": "GB"
+  },
+  xAuthToken: session.access_token,
+});
+```
+
+**Response (`201`)**
+
+```json Response
+{
+  "data": {
+    "buyer_id": "5d0c1f7e-2b8a-4c3e-9f61-0a7b2c4d8e19",
+    "status": "pending",
+    "approval": "operator",
+    "created": true
+  }
+}
+```
+
+**Responses**
+
+| Code | Meaning |
+| :--- | :--- |
+| `200` | The business had already applied; the existing application is returned. |
+| `201` | Application recorded. |
+| `400` | The request is malformed (`invalid_request`), or the key's marketplace sells retail (`wrong_commerce_model`). |
+| `401` | A missing or invalid API key, or a missing, expired or wrongly signed shopper credential. |
+| `403` | A write made with a publishable key, a store key or a connected app's key (`forbidden`, `insufficient_scope`), or a business that has not applied or is not approved (`buyer_not_approved`). |
+| `404` | The marketplace is not open, or the record is not the buyer's on this marketplace. |
+| `429` | Too many requests. |
+
+
+### `getMarketplaceB2BBuyer`
+
+Returns the signed-in shopper's business on this marketplace: its application status and, for every supplier it
+has dealt with, the terms that supplier gives it (payment terms, credit limit and the credit still available,
+whether the supplier has the account on hold). A supplier's terms start with no credit until the supplier grants it.
+
+```typescript
+const result = await client.marketplace.getMarketplaceB2BBuyer({
+  xAuthToken: session.access_token,
+});
+```
+
+**Response (`200`)**
+
+```json Response
+{
+  "data": {
+    "id": "5d0c1f7e-2b8a-4c3e-9f61-0a7b2c4d8e19",
+    "company_name": "Acme Trading",
+    "tax_id": "GB123456789",
+    "country": "GB",
+    "status": "approved",
+    "applied_at": "2026-12-08T09:00:00+00:00",
+    "decided_at": "2026-12-08T10:00:00+00:00",
+    "reason": null,
+    "suppliers": [
+      {
+        "store_id": "aa111111-1111-4111-8111-111111111111",
+        "store_name": "Northern Supply",
+        "payment_terms": "net30",
+        "credit_limit": 5000,
+        "credit_available": 4100,
+        "on_hold": false,
+        "checkout_policy": "terms"
+      }
+    ]
+  }
+}
+```
+
+**Responses**
+
+| Code | Meaning |
+| :--- | :--- |
+| `200` | The buyer. |
+| `401` | A missing or invalid API key, or a missing, expired or wrongly signed shopper credential. |
+| `403` | A write made with a publishable key, a store key or a connected app's key (`forbidden`, `insufficient_scope`), or a business that has not applied or is not approved (`buyer_not_approved`). |
+| `404` | The marketplace is not open, or the record is not the buyer's on this marketplace. |
+| `429` | Too many requests. |
+
+
+### `getMarketplaceB2BPrices`
+
+Returns, per line, the price the buyer would pay each supplier and whether the line can be ordered as it stands.
+An approved buyer gets the price its own terms with the supplier give it (its assigned price list, then its tier,
+then the supplier's default wholesale list); before its first order with a supplier, the supplier's default
+wholesale list. A guest, or a business not yet approved, sees prices only where the marketplace shows prices to
+guests, and then only the default wholesale list; `prices_visible` says which. Nothing is created.
+
+A line that cannot be ordered carries `purchasable: false` and a `reason`: `variant_unavailable` (not sold on this
+marketplace), `sign_in_to_see_prices`, `buyer_not_approved`, `not_priced`, `currency_mismatch`, `buyer_on_hold`,
+`below_moq`, `pack_size`, `above_max_quantity`. The same variant twice is one line with the quantities added.
+`suppliers` gives each supplier's subtotal of the priced lines and whether it is below the marketplace's minimum
+order value. Accepts a publishable key.
+
+```typescript
+const result = await client.marketplace.getMarketplaceB2BPrices({
+  requestBody: {
+    "lines": [
+      {
+        "variant_id": "ab8411a6-06bf-4383-ae14-a4800ec02005",
+        "quantity": 12
+      }
+    ]
+  },
+  xAuthToken: session.access_token,
+});
+```
+
+**Response (`200`)**
+
+```json Response
+{
+  "data": {
+    "currency": "USD",
+    "prices_visible": true,
+    "buyer_status": "approved",
+    "min_order_value": 500,
+    "lines": [
+      {
+        "variant_id": "ab8411a6-06bf-4383-ae14-a4800ec02005",
+        "quantity": 12,
+        "available": true,
+        "store_id": "aa111111-1111-4111-8111-111111111111",
+        "store_name": "Northern Supply",
+        "unit_price": 75,
+        "line_total": 900,
+        "currency": "USD",
+        "source": "assigned",
+        "moq": 2,
+        "pack_size": 1,
+        "purchasable": true,
+        "reason": null
+      }
+    ],
+    "suppliers": [
+      {
+        "store_id": "aa111111-1111-4111-8111-111111111111",
+        "store_name": "Northern Supply",
+        "subtotal": 900,
+        "below_min_order_value": false
+      }
+    ]
+  }
+}
+```
+
+**Responses**
+
+| Code | Meaning |
+| :--- | :--- |
+| `200` | Prices. |
+| `400` | The request is malformed (`invalid_request`), or the key's marketplace sells retail (`wrong_commerce_model`). |
+| `401` | A missing or invalid API key, or a missing, expired or wrongly signed shopper credential. |
+| `403` | A write made with a publishable key, a store key or a connected app's key (`forbidden`, `insufficient_scope`), or a business that has not applied or is not approved (`buyer_not_approved`). |
+| `404` | The marketplace is not open, or the record is not the buyer's on this marketplace. |
+| `429` | Too many requests. |
+
+
+### `marketplaceB2BCheckout`
+
+Places one order across the marketplace's suppliers: one purchase order per supplier, each priced by that
+supplier's terms for the buyer and settled by that supplier's policy. A supplier that takes payment now adds its
+total to `amount_due_now`, which is charged once on the marketplace's payment account (`client_secret` confirms it
+in the browser); a supplier on credit terms issues an invoice instead; an order over the buyer's approval
+threshold waits for the buyer's approver.
+
+All or nothing: if any supplier cannot take its part (no wholesale price, below its minimum quantity, not a
+whole number of packs, over the credit limit, below the marketplace's minimum order value, the account on hold,
+a product no longer sold here) nothing is created and the answer is `409 checkout_blocked` with one entry per
+supplier in `error.details.suppliers`. Requires an Idempotency-Key: the same key and lines answer with the first
+answer (`replayed: true`); the same key with other lines is `409 idempotency_conflict`. A request may be signed
+(X-Signature and X-Timestamp) with the marketplace's signing secret; a signature that is sent is always verified.
+
+```typescript
+const result = await client.marketplace.marketplaceB2BCheckout({
+  idempotencyKey: 'order-2026-12-08-001',
+  requestBody: {
+    "lines": [
+      {
+        "variant_id": "ab8411a6-06bf-4383-ae14-a4800ec02005",
+        "quantity": 24
+      },
+      {
+        "variant_id": "6c6be067-441c-44a6-93ec-0f9f27d3129e",
+        "quantity": 6
+      }
+    ],
+    "shipping_address": "1 Dock Road, Leeds LS1 4AP"
+  },
+  xAuthToken: session.access_token,
+});
+```
+
+**Response (`201`)**
+
+```json Response
+{
+  "data": {
+    "group_id": "0f3c2a51-7e4b-4c19-a2d8-5b6e9f0a1c7d",
+    "group_number": "MG-20261208-000123",
+    "currency": "USD",
+    "amount_due_now": 250,
+    "replayed": false,
+    "payment_intent_id": "pi_3QxYzAbCdEf",
+    "client_secret": "pi_3QxYzAbCdEf_secret_kL9m",
+    "sub_orders": [
+      {
+        "store_id": "aa111111-1111-4111-8111-111111111111",
+        "store_name": "Northern Supply",
+        "purchase_order_id": "3e7a9c10-4b2d-4f8e-9a61-7c5d2b0e8f14",
+        "po_number": "PO-20261208-1a2b3c",
+        "settlement": "pay_now",
+        "order_id": "8b1f6d42-0c3a-4e97-b5d8-2a9e7c4f1b60",
+        "invoice_id": null,
+        "amount": 250,
+        "tax_amount": 0,
+        "currency": "USD",
+        "due_date": null,
+        "approval_id": null
+      }
+    ]
+  }
+}
+```
+
+**Responses**
+
+| Code | Meaning |
+| :--- | :--- |
+| `200` | The same Idempotency-Key and lines; the first answer is returned. |
+| `201` | Order placed. |
+| `400` | The request is malformed (`invalid_request`), or the key's marketplace sells retail (`wrong_commerce_model`). |
+| `401` | A missing or invalid API key, or a missing, expired or wrongly signed shopper credential. |
+| `403` | A write made with a publishable key, a store key or a connected app's key (`forbidden`, `insufficient_scope`), or a business that has not applied or is not approved (`buyer_not_approved`). |
+| `404` | The marketplace is not open, or the record is not the buyer's on this marketplace. |
+| `409` | The request cannot go through as it stands: `checkout_blocked` or `rfq_blocked` (with `error.details.suppliers`, one entry per supplier: `store_id`, `store_name`, `code`, `message`), `idempotency_conflict`, `provider_not_live`, or a quote that cannot be accepted or declined (`quote_expired`, `currency_mismatch`, `below_min_order_value`, `quote_not_acceptable`, `quote_not_open`, `supplier_not_in_marketplace`). |
+| `429` | Too many requests. |
+| `502` | The payment provider did not answer; retry with the same Idempotency-Key. |
+
+
+### `createMarketplaceB2BRfqs`
+
+Sends one request for quote to each supplier whose products are in the lines, all sharing one `rfq_group_id`.
+Each supplier answers with its own quote. All or nothing: a product not sold on this marketplace, or a supplier
+that cannot take the business, creates nothing and answers `409 rfq_blocked` with one entry per supplier in
+`error.details.suppliers`. Requires an Idempotency-Key, replayed as checkout's is.
+
+```typescript
+const result = await client.marketplace.createMarketplaceB2BRfqs({
+  idempotencyKey: 'rfq-2026-12-08-001',
+  requestBody: {
+    "lines": [
+      {
+        "variant_id": "ab8411a6-06bf-4383-ae14-a4800ec02005",
+        "quantity": 500
+      }
+    ],
+    "note": "Monthly volume; delivery to our Leeds warehouse.",
+    "expires_at": "2026-12-22T17:00:00Z"
+  },
+  xAuthToken: session.access_token,
+});
+```
+
+**Response (`201`)**
+
+```json Response
+{
+  "data": {
+    "rfq_group_id": "7a2e4c19-3b5d-4f60-8e71-9c0d1b2a3f45",
+    "replayed": false,
+    "rfqs": [
+      {
+        "store_id": "aa111111-1111-4111-8111-111111111111",
+        "store_name": "Northern Supply",
+        "rfq_id": "9b1e4c22-5f3a-4d18-8e77-2a5b90c1d3ef",
+        "rfq_number": "RFQ-20261208-4f0c2a",
+        "lines": 1
+      }
+    ]
+  }
+}
+```
+
+**Responses**
+
+| Code | Meaning |
+| :--- | :--- |
+| `200` | The same Idempotency-Key and lines; the first answer is returned. |
+| `201` | Requests sent. |
+| `400` | The request is malformed (`invalid_request`), or the key's marketplace sells retail (`wrong_commerce_model`). |
+| `401` | A missing or invalid API key, or a missing, expired or wrongly signed shopper credential. |
+| `403` | A write made with a publishable key, a store key or a connected app's key (`forbidden`, `insufficient_scope`), or a business that has not applied or is not approved (`buyer_not_approved`). |
+| `404` | The marketplace is not open, or the record is not the buyer's on this marketplace. |
+| `409` | The request cannot go through as it stands: `checkout_blocked` or `rfq_blocked` (with `error.details.suppliers`, one entry per supplier: `store_id`, `store_name`, `code`, `message`), `idempotency_conflict`, `provider_not_live`, or a quote that cannot be accepted or declined (`quote_expired`, `currency_mismatch`, `below_min_order_value`, `quote_not_acceptable`, `quote_not_open`, `supplier_not_in_marketplace`). |
+| `429` | Too many requests. |
+
+
+### `listMarketplaceB2BRfqs`
+
+Returns the buyer's requests for quote on this marketplace, newest first, each with the quotes its supplier has
+sent for it. Returns the 100 most recent requests; the list is not paginated.
+
+```typescript
+const result = await client.marketplace.listMarketplaceB2BRfqs({
+  xAuthToken: session.access_token,
+});
+```
+
+**Response (`200`)**
+
+```json Response
+{
+  "data": [
+    {
+      "id": "9b1e4c22-5f3a-4d18-8e77-2a5b90c1d3ef",
+      "rfq_number": "RFQ-20261208-4f0c2a",
+      "rfq_group_id": "7a2e4c19-3b5d-4f60-8e71-9c0d1b2a3f45",
+      "store_id": "aa111111-1111-4111-8111-111111111111",
+      "store_name": "Northern Supply",
+      "status": "open",
+      "line_items": [
+        {
+          "variant_id": "ab8411a6-06bf-4383-ae14-a4800ec02005",
+          "quantity": 25
+        }
+      ],
+      "note": "Delivery to the north warehouse",
+      "expires_at": "2026-12-22T00:00:00+00:00",
+      "created_at": "2026-12-08T10:30:00+00:00",
+      "updated_at": "2026-12-08T10:30:00+00:00",
+      "quotes": [
+        {
+          "id": "e18980a5-a8d2-454b-9774-f302fcb2a9ea",
+          "quote_number": "Q-20261208-8d31b7",
+          "rfq_id": "9b1e4c22-5f3a-4d18-8e77-2a5b90c1d3ef",
+          "store_id": "aa111111-1111-4111-8111-111111111111",
+          "version": 1,
+          "status": "sent",
+          "line_items": [
+            {
+              "variant_id": "ab8411a6-06bf-4383-ae14-a4800ec02005",
+              "quantity": 25,
+              "unit_price": 8
+            }
+          ],
+          "currency": "USD",
+          "subtotal": 200,
+          "tax_amount": 0,
+          "total": 200,
+          "valid_until": "2026-12-22T00:00:00+00:00",
+          "note": null,
+          "created_at": "2026-12-08T11:00:00+00:00"
+        }
+      ]
+    }
+  ]
+}
+```
+
+**Responses**
+
+| Code | Meaning |
+| :--- | :--- |
+| `200` | Requests for quote. |
+| `401` | A missing or invalid API key, or a missing, expired or wrongly signed shopper credential. |
+| `403` | A write made with a publishable key, a store key or a connected app's key (`forbidden`, `insufficient_scope`), or a business that has not applied or is not approved (`buyer_not_approved`). |
+| `429` | Too many requests. |
+
+
+### `getMarketplaceB2BRfq`
+
+Returns one of the buyer's requests for quote with the quotes its supplier has sent for it.
+
+```typescript
+const result = await client.marketplace.getMarketplaceB2BRfq({
+  id: '9b1e4c22-5f3a-4d18-8e77-2a5b90c1d3ef',
+  xAuthToken: session.access_token,
+});
+```
+
+**Response (`200`)**
+
+```json Response
+{
+  "data": {
+    "id": "9b1e4c22-5f3a-4d18-8e77-2a5b90c1d3ef",
+    "rfq_number": "RFQ-20261208-4f0c2a",
+    "rfq_group_id": "7a2e4c19-3b5d-4f60-8e71-9c0d1b2a3f45",
+    "store_id": "aa111111-1111-4111-8111-111111111111",
+    "store_name": "Northern Supply",
+    "status": "open",
+    "line_items": [
+      {
+        "variant_id": "ab8411a6-06bf-4383-ae14-a4800ec02005",
+        "quantity": 25
+      }
+    ],
+    "note": "Delivery to the north warehouse",
+    "expires_at": "2026-12-22T00:00:00+00:00",
+    "created_at": "2026-12-08T10:30:00+00:00",
+    "updated_at": "2026-12-08T10:30:00+00:00",
+    "quotes": [
+      {
+        "id": "e18980a5-a8d2-454b-9774-f302fcb2a9ea",
+        "quote_number": "Q-20261208-8d31b7",
+        "rfq_id": "9b1e4c22-5f3a-4d18-8e77-2a5b90c1d3ef",
+        "store_id": "aa111111-1111-4111-8111-111111111111",
+        "version": 1,
+        "status": "sent",
+        "line_items": [
+          {
+            "variant_id": "ab8411a6-06bf-4383-ae14-a4800ec02005",
+            "quantity": 25,
+            "unit_price": 8
+          }
+        ],
+        "currency": "USD",
+        "subtotal": 200,
+        "tax_amount": 0,
+        "total": 200,
+        "valid_until": "2026-12-22T00:00:00+00:00",
+        "note": null,
+        "created_at": "2026-12-08T11:00:00+00:00"
+      }
+    ]
+  }
+}
+```
+
+**Responses**
+
+| Code | Meaning |
+| :--- | :--- |
+| `200` | The request for quote. |
+| `400` | The request is malformed (`invalid_request`), or the key's marketplace sells retail (`wrong_commerce_model`). |
+| `401` | A missing or invalid API key, or a missing, expired or wrongly signed shopper credential. |
+| `403` | A write made with a publishable key, a store key or a connected app's key (`forbidden`, `insufficient_scope`), or a business that has not applied or is not approved (`buyer_not_approved`). |
+| `404` | The marketplace is not open, or the record is not the buyer's on this marketplace. |
+| `429` | Too many requests. |
+
+
+### `acceptMarketplaceB2BQuote`
+
+Accepts a quote the supplier has sent. The supplier's purchase order is created and recorded on the marketplace
+as an order of its own (`group_id`); nothing is charged now (`settlement: invoice`): the supplier confirms the
+order and its invoice is paid through the marketplace. A quote at or over the buyer's approval threshold waits
+for the buyer's approver (`status: approval_pending`). Accepting again answers with the same order
+(`replayed: true`). Refused with a sentence when the quote has expired (`quote_expired`), is in another currency
+than the marketplace's (`currency_mismatch`), is below the marketplace's minimum order value
+(`below_min_order_value`), or can no longer be accepted (`quote_not_acceptable`).
+
+```typescript
+const result = await client.marketplace.acceptMarketplaceB2BQuote({
+  id: 'e18980a5-a8d2-454b-9774-f302fcb2a9ea',
+  xAuthToken: session.access_token,
+});
+```
+
+**Response (`200`)**
+
+```json Response
+{
+  "data": {
+    "quote_id": "e18980a5-a8d2-454b-9774-f302fcb2a9ea",
+    "status": "accepted",
+    "purchase_order_id": "3e7a9c10-4b2d-4f8e-9a61-7c5d2b0e8f14",
+    "po_number": "PO-20261208-5e6f7a",
+    "group_id": "0f3c2a51-7e4b-4c19-a2d8-5b6e9f0a1c7d",
+    "group_number": "MG-20261208-000124",
+    "settlement": "invoice",
+    "approval_id": null,
+    "replayed": false
+  }
+}
+```
+
+**Responses**
+
+| Code | Meaning |
+| :--- | :--- |
+| `200` | Accepted, or waiting for the buyer's approver. |
+| `400` | The request is malformed (`invalid_request`), or the key's marketplace sells retail (`wrong_commerce_model`). |
+| `401` | A missing or invalid API key, or a missing, expired or wrongly signed shopper credential. |
+| `403` | A write made with a publishable key, a store key or a connected app's key (`forbidden`, `insufficient_scope`), or a business that has not applied or is not approved (`buyer_not_approved`). |
+| `404` | The marketplace is not open, or the record is not the buyer's on this marketplace. |
+| `409` | The request cannot go through as it stands: `checkout_blocked` or `rfq_blocked` (with `error.details.suppliers`, one entry per supplier: `store_id`, `store_name`, `code`, `message`), `idempotency_conflict`, `provider_not_live`, or a quote that cannot be accepted or declined (`quote_expired`, `currency_mismatch`, `below_min_order_value`, `quote_not_acceptable`, `quote_not_open`, `supplier_not_in_marketplace`). |
+| `429` | Too many requests. |
+
+
+### `rejectMarketplaceB2BQuote`
+
+Declines a quote the supplier has sent. Declining again answers the same (`replayed: true`); an accepted quote cannot be
+declined (`409 quote_not_open`).
+
+```typescript
+const result = await client.marketplace.rejectMarketplaceB2BQuote({
+  id: 'e18980a5-a8d2-454b-9774-f302fcb2a9ea',
+  xAuthToken: session.access_token,
+});
+```
+
+**Response (`200`)**
+
+```json Response
+{
+  "data": {
+    "quote_id": "e18980a5-a8d2-454b-9774-f302fcb2a9ea",
+    "status": "rejected",
+    "replayed": false
+  }
+}
+```
+
+**Responses**
+
+| Code | Meaning |
+| :--- | :--- |
+| `200` | Declined. |
+| `400` | The request is malformed (`invalid_request`), or the key's marketplace sells retail (`wrong_commerce_model`). |
+| `401` | A missing or invalid API key, or a missing, expired or wrongly signed shopper credential. |
+| `403` | A write made with a publishable key, a store key or a connected app's key (`forbidden`, `insufficient_scope`), or a business that has not applied or is not approved (`buyer_not_approved`). |
+| `404` | The marketplace is not open, or the record is not the buyer's on this marketplace. |
+| `409` | The request cannot go through as it stands: `checkout_blocked` or `rfq_blocked` (with `error.details.suppliers`, one entry per supplier: `store_id`, `store_name`, `code`, `message`), `idempotency_conflict`, `provider_not_live`, or a quote that cannot be accepted or declined (`quote_expired`, `currency_mismatch`, `below_min_order_value`, `quote_not_acceptable`, `quote_not_open`, `supplier_not_in_marketplace`). |
+| `429` | Too many requests. |
+
+
+### `listMarketplaceB2BOrders`
+
+Returns the buyer's orders on this marketplace, newest first, each with one purchase order per supplier.
+Returns the 100 most recent orders; the list is not paginated.
+
+```typescript
+const result = await client.marketplace.listMarketplaceB2BOrders({
+  xAuthToken: session.access_token,
+});
+```
+
+**Response (`200`)**
+
+```json Response
+{
+  "data": [
+    {
+      "id": "0f3c2a51-7e4b-4c19-a2d8-5b6e9f0a1c7d",
+      "group_number": "MG-20261208-000123",
+      "currency": "USD",
+      "amount_due_now": 250,
+      "payment_status": "paid",
+      "created_at": "2026-12-08T11:05:00+00:00",
+      "purchase_orders": [
+        {
+          "id": "3e7a9c10-4b2d-4f8e-9a61-7c5d2b0e8f14",
+          "po_number": "PO-20261208-1a2b3c",
+          "store_id": "aa111111-1111-4111-8111-111111111111",
+          "store_name": "Northern Supply",
+          "status": "confirmed",
+          "line_items": [
+            {
+              "variant_id": "ab8411a6-06bf-4383-ae14-a4800ec02005",
+              "quantity": 24,
+              "unit_price": 10,
+              "line_total": 240
+            }
+          ],
+          "currency": "USD",
+          "subtotal": 240,
+          "tax_amount": 10,
+          "total": 250,
+          "payment_terms": "prepaid",
+          "quote_id": null,
+          "created_at": "2026-12-08T11:05:00+00:00",
+          "updated_at": "2026-12-08T11:06:00+00:00"
+        }
+      ]
+    }
+  ]
+}
+```
+
+**Responses**
+
+| Code | Meaning |
+| :--- | :--- |
+| `200` | Orders. |
+| `401` | A missing or invalid API key, or a missing, expired or wrongly signed shopper credential. |
+| `403` | A write made with a publishable key, a store key or a connected app's key (`forbidden`, `insufficient_scope`), or a business that has not applied or is not approved (`buyer_not_approved`). |
+| `429` | Too many requests. |
+
+
+### `getMarketplaceB2BOrder`
+
+Returns one of the buyer's orders on this marketplace with its purchase order per supplier.
+
+```typescript
+const result = await client.marketplace.getMarketplaceB2BOrder({
+  id: '0f3c2a51-7e4b-4c19-a2d8-5b6e9f0a1c7d',
+  xAuthToken: session.access_token,
+});
+```
+
+**Response (`200`)**
+
+```json Response
+{
+  "data": {
+    "id": "0f3c2a51-7e4b-4c19-a2d8-5b6e9f0a1c7d",
+    "group_number": "MG-20261208-000123",
+    "currency": "USD",
+    "amount_due_now": 250,
+    "payment_status": "paid",
+    "created_at": "2026-12-08T11:05:00+00:00",
+    "purchase_orders": [
+      {
+        "id": "3e7a9c10-4b2d-4f8e-9a61-7c5d2b0e8f14",
+        "po_number": "PO-20261208-1a2b3c",
+        "store_id": "aa111111-1111-4111-8111-111111111111",
+        "store_name": "Northern Supply",
+        "status": "confirmed",
+        "line_items": [
+          {
+            "variant_id": "ab8411a6-06bf-4383-ae14-a4800ec02005",
+            "quantity": 24,
+            "unit_price": 10,
+            "line_total": 240
+          }
+        ],
+        "currency": "USD",
+        "subtotal": 240,
+        "tax_amount": 10,
+        "total": 250,
+        "payment_terms": "prepaid",
+        "quote_id": null,
+        "created_at": "2026-12-08T11:05:00+00:00",
+        "updated_at": "2026-12-08T11:06:00+00:00"
+      }
+    ]
+  }
+}
+```
+
+**Responses**
+
+| Code | Meaning |
+| :--- | :--- |
+| `200` | The order. |
+| `400` | The request is malformed (`invalid_request`), or the key's marketplace sells retail (`wrong_commerce_model`). |
+| `401` | A missing or invalid API key, or a missing, expired or wrongly signed shopper credential. |
+| `403` | A write made with a publishable key, a store key or a connected app's key (`forbidden`, `insufficient_scope`), or a business that has not applied or is not approved (`buyer_not_approved`). |
+| `404` | The marketplace is not open, or the record is not the buyer's on this marketplace. |
+| `429` | Too many requests. |
+
+
+### `listMarketplaceB2BInvoices`
+
+Returns the invoices the marketplace's suppliers have issued to the buyer, newest first, with the amount still
+due. `paid_through_marketplace` is true for an invoice that is paid through the marketplace. Returns the 100 most
+recent invoices; the list is not paginated.
+
+```typescript
+const result = await client.marketplace.listMarketplaceB2BInvoices({
+  xAuthToken: session.access_token,
+});
+```
+
+**Response (`200`)**
+
+```json Response
+{
+  "data": [
+    {
+      "id": "c4d5e6f7-1a2b-4c3d-8e9f-0a1b2c3d4e5f",
+      "invoice_number": "INV-20261208-0042",
+      "store_id": "aa111111-1111-4111-8111-111111111111",
+      "store_name": "Northern Supply",
+      "purchase_order_id": "3e7a9c10-4b2d-4f8e-9a61-7c5d2b0e8f14",
+      "status": "issued",
+      "line_items": [
+        {
+          "variant_id": "ab8411a6-06bf-4383-ae14-a4800ec02005",
+          "quantity": 25,
+          "unit_price": 8,
+          "line_total": 200
+        }
+      ],
+      "currency": "USD",
+      "amount": 200,
+      "amount_paid": 0,
+      "amount_due": 200,
+      "tax_amount": 0,
+      "due_date": "2027-01-07",
+      "paid_through_marketplace": true,
+      "created_at": "2026-12-08T12:00:00+00:00",
+      "updated_at": "2026-12-08T12:00:00+00:00"
+    }
+  ]
+}
+```
+
+**Responses**
+
+| Code | Meaning |
+| :--- | :--- |
+| `200` | Invoices. |
+| `401` | A missing or invalid API key, or a missing, expired or wrongly signed shopper credential. |
+| `403` | A write made with a publishable key, a store key or a connected app's key (`forbidden`, `insufficient_scope`), or a business that has not applied or is not approved (`buyer_not_approved`). |
+| `429` | Too many requests. |
+
+
+### `getMarketplaceB2BInvoice`
+
+Returns one of the buyer's invoices from a supplier on this marketplace.
+
+```typescript
+const result = await client.marketplace.getMarketplaceB2BInvoice({
+  id: 'c4d5e6f7-1a2b-4c3d-8e9f-0a1b2c3d4e5f',
+  xAuthToken: session.access_token,
+});
+```
+
+**Response (`200`)**
+
+```json Response
+{
+  "data": {
+    "id": "c4d5e6f7-1a2b-4c3d-8e9f-0a1b2c3d4e5f",
+    "invoice_number": "INV-20261208-0042",
+    "store_id": "aa111111-1111-4111-8111-111111111111",
+    "store_name": "Northern Supply",
+    "purchase_order_id": "3e7a9c10-4b2d-4f8e-9a61-7c5d2b0e8f14",
+    "status": "issued",
+    "line_items": [
+      {
+        "variant_id": "ab8411a6-06bf-4383-ae14-a4800ec02005",
+        "quantity": 25,
+        "unit_price": 8,
+        "line_total": 200
+      }
+    ],
+    "currency": "USD",
+    "amount": 200,
+    "amount_paid": 0,
+    "amount_due": 200,
+    "tax_amount": 0,
+    "due_date": "2027-01-07",
+    "paid_through_marketplace": true,
+    "created_at": "2026-12-08T12:00:00+00:00",
+    "updated_at": "2026-12-08T12:00:00+00:00"
+  }
+}
+```
+
+**Responses**
+
+| Code | Meaning |
+| :--- | :--- |
+| `200` | The invoice. |
+| `400` | The request is malformed (`invalid_request`), or the key's marketplace sells retail (`wrong_commerce_model`). |
+| `401` | A missing or invalid API key, or a missing, expired or wrongly signed shopper credential. |
+| `403` | A write made with a publishable key, a store key or a connected app's key (`forbidden`, `insufficient_scope`), or a business that has not applied or is not approved (`buyer_not_approved`). |
+| `404` | The marketplace is not open, or the record is not the buyer's on this marketplace. |
+| `429` | Too many requests. |
+
+---
+
 ## What is NOT in this API
 
 These are deliberately **not** SDK methods, because they're administrative, not storefront actions:
@@ -937,7 +1761,7 @@ These are deliberately **not** SDK methods, because they're administrative, not 
 - **Running or viewing operator payout reports** — the operator does this from the Super Admin app.
 - **Setting commission rules / marketplace branding** — configured by the operator in the Super Admin app; you only *read* the resulting branding via `getMarketplaceInfo`.
 
-So the public marketplace surface is exactly: `getMarketplaceInfo`, `marketplaceCheckout`, `getMarketplaceCustomer`, `getMarketplaceWallet`, `listMarketplaceCollections`, `getMarketplaceCollection`, `getAdSlot`, `logAdEvent`, plus the operator-key behavior of the catalog/search/auth/reviews/recommendations reads.
+So the public marketplace surface is exactly: `getMarketplaceInfo`, `marketplaceCheckout`, `getMarketplaceCustomer`, `getMarketplaceWallet`, `listMarketplaceCollections`, `getMarketplaceCollection`, `getAdSlot`, `logAdEvent`, plus the operator-key behavior of the catalog/search/auth/reviews/recommendations reads, and on a wholesale marketplace the methods under "Wholesale marketplaces" above.
 
 ---
 
