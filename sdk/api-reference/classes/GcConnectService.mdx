@@ -108,20 +108,24 @@ const data = await client.gcConnect.getConnectAuthorize({
   state: 'a8f3d2e1c9b7',
   environment: 'sandbox',
   storeHint: '3f1a2b4c-1111-2222-3333-444455556666', // optional: store to preselect
+  accountRef: 'workspace_8841', // optional: your own user or workspace id
 });
 
 // {
 //   valid: true,
 //   client:  { client_id: "your-client-id", name: "Your App", description: "...", logo_url: "..." },
 //   request: { redirect_uri: "https://example.com/callback",
-//              scopes: ["read", "orders:read"], state: "a8f3d2e1c9b7", environment: "sandbox" }
+//              scopes: ["read", "orders:read"], state: "a8f3d2e1c9b7", environment: "sandbox",
+//              account_ref: "workspace_8841" }
 // }
 console.log(data.client.name);          // your application's display name
 console.log(data.request.scopes);       // ["read", "orders:read"]
 console.log(data.request.environment);  // "sandbox"
 ```
 
-Validation errors (unknown `client_id`, unregistered `redirect_uri`, invalid scopes) return a `400` response rather than a redirect, preventing open redirect attacks.
+`accountRef` (1 to 128 characters from `A-Z a-z 0-9 . _ : -`) identifies the connecting user or workspace in your application. A reconnect replaces only the earlier connection with the same `accountRef`, and the replaced key pair stays valid for 24 hours while `connection.superseded` names its successor. The response echoes it as `request.account_ref`.
+
+Validation errors (unknown `client_id`, unregistered `redirect_uri`, invalid scopes, malformed `accountRef`) return a `400` response rather than a redirect, preventing open redirect attacks.
 
 ## `postConnectAuthorize`
 

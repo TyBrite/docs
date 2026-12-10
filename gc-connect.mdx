@@ -281,6 +281,8 @@ An identity-only request can be approved by any Galactic Core user. In the other
 
 An optional `store_hint` parameter on the authorization URL names a store (by UUID) for the consent screen to preselect. It is honoured only when the signed-in person owns that store.
 
+An optional `account_ref` parameter carries your application's own identifier for the connecting user or workspace: 1 to 128 characters from `A-Z a-z 0-9 . _ : -`, otherwise the request returns `400 invalid_request`. A reconnect replaces only the earlier connection that carries the same `account_ref`, so two users of your application who connect the same store keep separate connections. A request without `account_ref` replaces only earlier connections that also carried none. The authorization validation response echoes it as `request.account_ref` (`null` when absent).
+
 ```typescript
 const params = new URLSearchParams({
   client_id: process.env.GC_CLIENT_ID!,
@@ -373,6 +375,28 @@ Whichever way a connection ends, Galactic Core sends **`connection.revoked`** to
 ```
 
 `reason` is one of `revoked_by_merchant`, `rotated`, `deactivated`, `expired` or `revoked`. `rotated` means the merchant reconnected and this pair was replaced, which reads differently to a merchant than an access they deliberately withdrew.
+
+When the merchant reconnects from the same application account (the same `account_ref`), the earlier pair is not cut off at once. It stays valid for a 24-hour grace period, and Galactic Core sends **`connection.superseded`** so the application can move to the new credentials before the old pair stops working. An endpoint receives it when `connection.superseded` is in its event list; an endpoint created before the event existed adds it to its subscriptions.
+
+```json
+{
+  "id": "evt_1789674770903_k2m9q1x",
+  "type": "connection.superseded",
+  "store_id": "086e8d7f-b84d-41bc-8acd-3f5740ea61dc",
+  "livemode": true,
+  "data": {
+    "object": {
+      "pair_id": "edf9dfb2-d0cd-4e8b-8550-8ee69c157dd8",
+      "superseded_by_pair_id": "5b0c2f1e-7a43-4d6e-9c1b-2e8f3a9d4c70",
+      "expires_at": "2026-09-18T19:52:50.715Z",
+      "account_ref": "workspace_8841",
+      "client_id": "your-client-id"
+    }
+  }
+}
+```
+
+Switch to the credentials of `superseded_by_pair_id` before `expires_at`. After that time `pair_id` no longer authenticates.
 
 **Match on `pair_id`, not on the store.** A merchant may hold more than one connection to your application for the same store, and revoking them all because one ended forces a reconnect nobody asked for.
 
