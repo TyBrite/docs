@@ -36625,6 +36625,21 @@ paths:
           description: |
             A store the consent screen preselects. Honoured only when the signed-in user owns that store;
             otherwise ignored.
+        - name: account_ref
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+            pattern: ^[A-Za-z0-9._:-]+$
+          description: |
+            A string your application assigns to the connecting user or workspace (1 to 128 characters from
+            `A-Z a-z 0-9 . _ : -`; anything else returns `400 invalid_request`). A reconnect replaces only the
+            earlier connection that carries the same `account_ref`; a request without one replaces only earlier
+            connections that also carried none. The replaced key pair stays valid for 24 hours and a
+            `connection.superseded` event names its successor.
+          example: workspace_8841
         - name: offer_limit
           in: query
           required: false
@@ -36661,6 +36676,7 @@ paths:
                   state: a8f3d2e1c9b7
                   environment: sandbox
                   receives_webhooks: true
+                  account_ref: workspace_8841
         '400':
           $ref: '#/components/responses/BadRequestError'
         '429':
@@ -36734,6 +36750,15 @@ paths:
                     - production
                   description: Environment for the provisioned key pair. Required with store scopes.
                   example: sandbox
+                account_ref:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+                  pattern: ^[A-Za-z0-9._:-]+$
+                  description: |
+                    The `account_ref` from the original GET request. A reconnect replaces only the earlier
+                    connection with the same value; the replaced key pair stays valid for 24 hours.
+                  example: workspace_8841
                 store_id:
                   type: string
                   format: uuid
@@ -41511,6 +41536,12 @@ paths:
                     applications connected through Login with GC, and carries `pair_id` so you revoke
                     the affected connection rather than every one you hold for the store.
 
+                    `connection.superseded` — the merchant reconnected from the same application
+                    account (the same `account_ref`), so the earlier key pair stays valid for a
+                    24-hour grace period. The payload object carries `pair_id`, `superseded_by_pair_id`,
+                    `expires_at`, `account_ref` and `client_id`; switch to the credentials of
+                    `superseded_by_pair_id` before `expires_at`.
+
                     **Store access:** `store.access_suspended` (the store's API access was paused: the
                     store was deactivated, suspended by an operator, or its subscription lapsed past
                     the grace period) and `store.access_restored` (access is back). Requests made with
@@ -42113,6 +42144,7 @@ paths:
                     - sale.completed
                     - sale.refunded
                     - connection.revoked
+                    - connection.superseded
                     - store.access_suspended
                     - store.access_restored
                     - shopper_subscription.created
@@ -44606,6 +44638,111 @@ paths:
           $ref: '#/components/responses/MarketplaceB2bNotFound'
         '429':
           $ref: '#/components/responses/RateLimitError'
+  /v1/marketplace/b2b/invoices/{id}/pay:
+    post:
+      operationId: payMarketplaceB2bInvoice
+      tags:
+        - Marketplace
+      summary: Pay an invoice through the marketplace
+      description: |
+        Opens a payment of an invoice the marketplace collects (`paid_through_marketplace: true`) on the marketplace's own
+        payment account, for the whole balance or, with `amount`, part of it (major units). The response carries the
+        payment's `client_secret` for the payment form; the invoice records the payment only after the processor confirms
+        it, and the marketplace's commission and the supplier's share are settled then. A suspended business may still pay
+        what it owes. Requires an Idempotency-Key: the same key answers with the same payment. Refused when the invoice is
+        paid to its supplier directly (`409 collected_by_supplier`), already paid or voided (`409 invoice_not_payable`), when
+        the amount is above the balance or below 0.01 (`400 invalid_amount`), or when the marketplace has not finished
+        connecting its payment account (`409 provider_not_live`).
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/MarketplaceB2bIdempotencyKey'
+        - $ref: '#/components/parameters/MarketplaceShopperToken'
+        - $ref: '#/components/parameters/MarketplaceExternalAuth'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            example:
+              amount: 100
+            schema:
+              type: object
+              properties:
+                amount:
+                  type: number
+                  description: The amount to pay now, in major units. Omit it to pay the whole balance.
+      responses:
+        '201':
+          description: The payment is open; confirm it with the client secret
+          content:
+            application/json:
+              example:
+                data:
+                  payment_session_id: 5b9d2e70-3c41-4a8f-b6e2-1d0f7a9c3e58
+                  invoice_id: c4d5e6f7-1a2b-4c3d-8e9f-0a1b2c3d4e5f
+                  amount: 100
+                  currency: USD
+                  expires_at: '2026-12-15T12:00:00+00:00'
+                  payment_intent_id: pi_3QabcDEF12345678
+                  client_secret: pi_3QabcDEF12345678_secret_9xYz
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    required:
+                      - payment_session_id
+                      - invoice_id
+                      - amount
+                      - currency
+                      - expires_at
+                      - payment_intent_id
+                      - client_secret
+                    properties:
+                      payment_session_id:
+                        type: string
+                        format: uuid
+                      invoice_id:
+                        type: string
+                        format: uuid
+                      amount:
+                        type: number
+                        description: The amount of this payment, in major units
+                      currency:
+                        type: string
+                      expires_at:
+                        type: string
+                        format: date-time
+                      payment_intent_id:
+                        type: string
+                      client_secret:
+                        type:
+                          - string
+                          - 'null'
+        '400':
+          $ref: '#/components/responses/MarketplaceB2bBadRequest'
+        '401':
+          $ref: '#/components/responses/MarketplaceB2bUnauthorized'
+        '403':
+          $ref: '#/components/responses/MarketplaceB2bForbidden'
+        '404':
+          $ref: '#/components/responses/MarketplaceB2bNotFound'
+        '409':
+          $ref: '#/components/responses/MarketplaceB2bConflict'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+        '502':
+          description: The payment provider did not answer; retry with the same Idempotency-Key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /v1/marketplace/sponsored-products:
     get:
       operationId: getSponsoredProducts
@@ -53485,6 +53622,12 @@ components:
                 - sandbox
                 - production
               example: sandbox
+            account_ref:
+              type:
+                - string
+                - 'null'
+              description: The `account_ref` from the request, or `null` when none was sent.
+              example: workspace_8841
             receives_webhooks:
               type: boolean
               description: |

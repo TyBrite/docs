@@ -964,14 +964,14 @@ const sponsored = await market.marketplace.getSponsoredProducts({
 
 ## Wholesale marketplaces
 
-On a **wholesale marketplace** the sellers are wholesale suppliers and the buyers are businesses. A business applies once to the marketplace, sees each supplier's price for it, places one order across several suppliers, asks suppliers for quotes, and reads its orders and invoices. Each supplier keeps its own terms with each business: its price lists and tiers, minimum quantities and pack sizes, credit limit and payment terms, and whether it takes payment at checkout or invoices on terms.
+On a **wholesale marketplace** the sellers are wholesale suppliers and the buyers are businesses. A business applies once to the marketplace, sees each supplier's price for it, places one order across several suppliers, asks suppliers for quotes, reads its orders and invoices, and pays invoices through the marketplace. Each supplier keeps its own terms with each business: its price lists and tiers, minimum quantities and pack sizes, credit limit and payment terms, and whether it takes payment at checkout or invoices on terms.
 
-- **The key.** Every method below takes the wholesale marketplace's key. A key for a retail marketplace is refused with `400 wrong_commerce_model`. Methods that create something (applying, checkout, requests for quote, accepting or declining a quote) need the **secret** key and run from the storefront's server; `getMarketplaceB2BPrices` and the reads also accept the publishable key.
+- **The key.** Every method below takes the wholesale marketplace's key. A key for a retail marketplace is refused with `400 wrong_commerce_model`. Methods that create something (applying, checkout, requests for quote, accepting or declining a quote, paying an invoice) need the **secret** key and run from the storefront's server; `getMarketplaceB2BPrices` and the reads also accept the publishable key.
 - **The buyer.** A business is identified by its shopper credential, exactly as on a retail marketplace: a shopper session (`xAuthToken`) or an assertion signed by the marketplace's own backend (`xExternalAuth`). Sending both is refused (`400`). A business applying through `xExternalAuth` carries `email` in the assertion; `email_verified: true` lets a supplier link the business to a customer record it already holds for that address.
 - **Approval.** The marketplace decides how a business is approved: by the marketplace (`approval: operator`, the default), at once (`auto`), or by each supplier at the business's first order with it (`supplier`). Until it is approved, a business reads but does not order.
 - **Money.** Every amount is in major units (`12.50`), in the marketplace's settlement currency.
 
-A typical wholesale storefront applies the business (`applyMarketplaceB2BBuyer`), shows prices as the buyer builds an order (`getMarketplaceB2BPrices`), checks out (`marketplaceB2BCheckout`) or asks for quotes instead (`createMarketplaceB2BRfqs`, then `acceptMarketplaceB2BQuote` or `rejectMarketplaceB2BQuote`), and lists the business's orders and invoices.
+A typical wholesale storefront applies the business (`applyMarketplaceB2BBuyer`), shows prices as the buyer builds an order (`getMarketplaceB2BPrices`), checks out (`marketplaceB2BCheckout`) or asks for quotes instead (`createMarketplaceB2BRfqs`, then `acceptMarketplaceB2BQuote` or `rejectMarketplaceB2BQuote`), and lists the business's orders and invoices, paying an invoice the marketplace collects with `payMarketplaceB2BInvoice`.
 
 ### `applyMarketplaceB2BBuyer`
 
@@ -1750,6 +1750,49 @@ const result = await client.marketplace.getMarketplaceB2BInvoice({
 | `403` | A write made with a publishable key, a store key or a connected app's key (`forbidden`, `insufficient_scope`), or a business that has not applied or is not approved (`buyer_not_approved`). |
 | `404` | The marketplace is not open, or the record is not the buyer's on this marketplace. |
 | `429` | Too many requests. |
+
+### `payMarketplaceB2BInvoice`
+
+Opens a payment of an invoice the marketplace collects (`paid_through_marketplace: true`) on the marketplace's own payment account, for the whole balance or, with `amount`, part of it (major units). The response carries the payment's `client_secret` for the payment form. The invoice records the payment only after the processor confirms it, and the marketplace's commission and the supplier's share are settled at that point. A suspended business can still pay what it owes. Requires the marketplace's secret key and an `idempotencyKey`; the same key answers with the same payment.
+
+```typescript
+const { data: payment } = await client.marketplace.payMarketplaceB2BInvoice({
+  id: 'c4d5e6f7-1a2b-4c3d-8e9f-0a1b2c3d4e5f',
+  xAuthToken: session.access_token,
+  idempotencyKey: 'inv-pay-2026-12-14-0001',
+  requestBody: { amount: 100 },
+});
+// Confirm payment.client_secret with Stripe.js.
+```
+
+**Response (`201`)**
+
+```json Response
+{
+  "data": {
+    "payment_session_id": "5b9d2e70-3c41-4a8f-b6e2-1d0f7a9c3e58",
+    "invoice_id": "c4d5e6f7-1a2b-4c3d-8e9f-0a1b2c3d4e5f",
+    "amount": 100,
+    "currency": "USD",
+    "expires_at": "2026-12-15T12:00:00+00:00",
+    "payment_intent_id": "pi_3QabcDEF12345678",
+    "client_secret": "pi_3QabcDEF12345678_secret_9xYz"
+  }
+}
+```
+
+**Responses**
+
+| Code | Meaning |
+| :--- | :--- |
+| `201` | The payment is open; confirm it with `client_secret`. |
+| `400` | The request is malformed or has no `Idempotency-Key` (`invalid_request`), the amount is above the balance or below 0.01 (`invalid_amount`), or the key's marketplace sells retail (`wrong_commerce_model`). |
+| `401` | A missing or invalid API key, or a missing, expired or wrongly signed shopper credential. |
+| `403` | A publishable key, a store key or a connected app's key (`forbidden`, `insufficient_scope`), or a business that has not applied (`buyer_not_approved`). |
+| `404` | The marketplace is not open, or the invoice is not the buyer's on this marketplace. |
+| `409` | The invoice is paid to its supplier directly (`collected_by_supplier`), is already paid or voided (`invoice_not_payable`), or the marketplace has not finished connecting its payment account (`provider_not_live`). |
+| `429` | Too many requests. |
+| `502` | The payment provider did not answer; retry with the same `idempotencyKey`. |
 
 ---
 
