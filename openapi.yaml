@@ -43849,6 +43849,174 @@ paths:
           $ref: '#/components/responses/MarketplaceB2bNotFound'
         '429':
           $ref: '#/components/responses/RateLimitError'
+  /v1/marketplace/b2b/catalog:
+    get:
+      operationId: listMarketplaceB2bCatalog
+      tags:
+        - Marketplace
+      summary: List what the marketplace's suppliers sell
+      description: |
+        Lists the products the wholesale marketplace's suppliers offer on it, with each product's variants and supplier,
+        sorted by name. A product appears when its supplier sells on this marketplace, the product and at least one of its
+        variants are active, the supplier offers it on the marketplace, and the marketplace's catalogue rules take it.
+        No price is returned: a price depends on the business buying, so read it with getMarketplaceB2BPrices
+        (`prices_visible_to_guests` says whether a shopper who is not signed in as an approved business can see prices).
+        Accepts a publishable key and needs no shopper.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 100
+          description: Matches product names and brands.
+        - name: category_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: store_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+          description: One supplier's products only.
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 24
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 10000
+            default: 0
+      responses:
+        '200':
+          description: The products, a page at a time
+          content:
+            application/json:
+              example:
+                data:
+                  products:
+                    - id: f2f2f2f2-0000-4000-8000-0000000000a1
+                      name: Hex Bolts M8
+                      description: Zinc-plated, box of 100
+                      image: https://cdn.example.com/bolts.jpg
+                      brand: Acme
+                      category: Hardware
+                      subcategory: null
+                      store_id: aa111111-1111-4111-8111-111111111111
+                      store_name: Northern Supply
+                      variants:
+                        - id: ab8411a6-06bf-4383-ae14-a4800ec02005
+                          sku: BOLT-M8-100
+                          name: Box of 100
+                          attributes: {}
+                          image: null
+                  total: 1
+                  limit: 24
+                  offset: 0
+                  prices_visible_to_guests: false
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    required:
+                      - products
+                      - total
+                      - limit
+                      - offset
+                      - prices_visible_to_guests
+                    properties:
+                      products:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              format: uuid
+                            name:
+                              type: string
+                            description:
+                              type:
+                                - string
+                                - 'null'
+                            image:
+                              type:
+                                - string
+                                - 'null'
+                            brand:
+                              type:
+                                - string
+                                - 'null'
+                            category:
+                              type:
+                                - string
+                                - 'null'
+                            subcategory:
+                              type:
+                                - string
+                                - 'null'
+                            store_id:
+                              type: string
+                              format: uuid
+                            store_name:
+                              type: string
+                            variants:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  id:
+                                    type: string
+                                    format: uuid
+                                  sku:
+                                    type:
+                                      - string
+                                      - 'null'
+                                  name:
+                                    type:
+                                      - string
+                                      - 'null'
+                                  attributes:
+                                    type:
+                                      - object
+                                      - 'null'
+                                  image:
+                                    type:
+                                      - string
+                                      - 'null'
+                      total:
+                        type: integer
+                      limit:
+                        type: integer
+                      offset:
+                        type: integer
+                      prices_visible_to_guests:
+                        type: boolean
+        '400':
+          $ref: '#/components/responses/MarketplaceB2bBadRequest'
+        '401':
+          $ref: '#/components/responses/MarketplaceB2bUnauthorized'
+        '403':
+          $ref: '#/components/responses/MarketplaceB2bForbidden'
+        '404':
+          $ref: '#/components/responses/MarketplaceB2bNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
   /v1/marketplace/b2b/prices:
     post:
       operationId: getMarketplaceB2bPrices

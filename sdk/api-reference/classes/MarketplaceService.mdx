@@ -971,7 +971,55 @@ On a **wholesale marketplace** the sellers are wholesale suppliers and the buyer
 - **Approval.** The marketplace decides how a business is approved: by the marketplace (`approval: operator`, the default), at once (`auto`), or by each supplier at the business's first order with it (`supplier`). Until it is approved, a business reads but does not order.
 - **Money.** Every amount is in major units (`12.50`), in the marketplace's settlement currency.
 
-A typical wholesale storefront applies the business (`applyMarketplaceB2BBuyer`), shows prices as the buyer builds an order (`getMarketplaceB2BPrices`), checks out (`marketplaceB2BCheckout`) or asks for quotes instead (`createMarketplaceB2BRfqs`, then `acceptMarketplaceB2BQuote` or `rejectMarketplaceB2BQuote`), and lists the business's orders and invoices, paying an invoice the marketplace collects with `payMarketplaceB2BInvoice`.
+A typical wholesale storefront lists what the suppliers sell (`listMarketplaceB2BCatalog`), applies the business (`applyMarketplaceB2BBuyer`), shows prices as the buyer builds an order (`getMarketplaceB2BPrices`), checks out (`marketplaceB2BCheckout`) or asks for quotes instead (`createMarketplaceB2BRfqs`, then `acceptMarketplaceB2BQuote` or `rejectMarketplaceB2BQuote`), and lists the business's orders and invoices, paying an invoice the marketplace collects with `payMarketplaceB2BInvoice`.
+
+### `listMarketplaceB2BCatalog`
+
+Lists what the wholesale marketplace's suppliers sell, with each product's variants and supplier, sorted by name. A product appears when its supplier sells on the marketplace, the product and at least one variant are active, the supplier offers it on the marketplace, and the marketplace's catalogue rules take it. No price is returned: a price depends on the business buying, so read it with `getMarketplaceB2BPrices`; `prices_visible_to_guests` says whether a shopper who is not an approved business can see prices. Accepts the publishable key and needs no shopper.
+
+```typescript
+const { data: catalog } = await client.marketplace.listMarketplaceB2BCatalog({ q: 'bolts', limit: 24, offset: 0 });
+```
+
+**Response (`200`)**
+
+```json Response
+{
+  "data": {
+    "products": [
+      {
+        "id": "f2f2f2f2-0000-4000-8000-0000000000a1",
+        "name": "Hex Bolts M8",
+        "description": "Zinc-plated, box of 100",
+        "image": "https://cdn.example.com/bolts.jpg",
+        "brand": "Acme",
+        "category": "Hardware",
+        "subcategory": null,
+        "store_id": "aa111111-1111-4111-8111-111111111111",
+        "store_name": "Northern Supply",
+        "variants": [
+          { "id": "ab8411a6-06bf-4383-ae14-a4800ec02005", "sku": "BOLT-M8-100", "name": "Box of 100", "attributes": {}, "image": null }
+        ]
+      }
+    ],
+    "total": 1,
+    "limit": 24,
+    "offset": 0,
+    "prices_visible_to_guests": false
+  }
+}
+```
+
+**Responses**
+
+| Code | Meaning |
+| :--- | :--- |
+| `200` | A page of products. |
+| `400` | A malformed filter (`invalid_request`), or the key's marketplace sells retail (`wrong_commerce_model`). |
+| `401` | A missing or invalid API key. |
+| `403` | A store key or a connected app's key (`forbidden`, `insufficient_scope`). |
+| `404` | The marketplace is not open. |
+| `429` | Too many requests. |
 
 ### `applyMarketplaceB2BBuyer`
 
