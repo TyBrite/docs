@@ -5072,8 +5072,16 @@ paths:
                 total_amount:
                   type: number
                   format: float
-                  description: Total order amount (required)
+                  description: Order amount excluding tips, before applying store credit.
                   example: 2520
+                tip_amount:
+                  type: number
+                  minimum: 0
+                  maximum: 1000000
+                  multipleOf: 0.01
+                  default: 0
+                  description: Optional tip in major units on a pending, payable pickup or verified local delivery order. Check the tipping settings returned by the payment methods endpoint. Exclude tips from subtotal, tax, shipping, discounts and total_amount. Charge the returned grand_total. The tip cannot be changed after creation.
+                  example: 2.5
                 notes:
                   type: string
                   description: Additional order notes
@@ -5980,7 +5988,7 @@ paths:
             **Allowed Fields:**
             - `id`, `order_number`, `customer_id`, `customer_email`, `customer_phone`, `customer_name`
             - `billing_address`, `shipping_address`
-            - `subtotal`, `tax_amount`, `shipping_amount`, `discount_amount`, `total_amount`
+            - `subtotal`, `tax_amount`, `shipping_amount`, `discount_amount`, `total_amount`, `tip_amount`, `grand_total`
             - `payment_method`, `payment_status`, `order_status`, `payment_reference`
             - `notes`, `tracking_number`, `estimated_delivery`
             - `shipped_at`, `delivered_at`
@@ -6552,6 +6560,40 @@ paths:
               schema:
                 type: object
                 properties:
+                  tipping:
+                    type: object
+                    description: Optional suggestions for pickup and verified local delivery orders. Omitted when tipping is unavailable. Apply the eligible line share of the discounted subtotal before gift cards and store credit. Include tax only for post_tax. Never include shipping. Empty eligibility lists include all items. Otherwise a product or category match qualifies. Always offer a zero tip.
+                    properties:
+                      percentages:
+                        type: array
+                        items:
+                          type: number
+                      max_percent:
+                        type: number
+                      allow_custom:
+                        type: boolean
+                      basis:
+                        type: string
+                        enum:
+                          - pre_tax
+                          - post_tax
+                      fixed_threshold:
+                        type: number
+                        description: Use fixed amounts below this eligible subtotal when provided.
+                      fixed_amounts:
+                        type: array
+                        items:
+                          type: number
+                      product_ids:
+                        type: array
+                        items:
+                          type: string
+                          format: uuid
+                      category_ids:
+                        type: array
+                        items:
+                          type: string
+                          format: uuid
                   methods:
                     type: array
                     items:
@@ -6640,7 +6682,7 @@ paths:
         total** — a `amount` that doesn't match the order total is rejected with **`400 amount_mismatch`**.
         The order total was itself validated against the catalog + the shopper's real promotions/gift card
         at order creation (see the order endpoint's server-side price validation), so you cannot charge
-        less than the order is worth. Pass the order's real `total_amount`; don't compute or alter it
+        less than the order is worth. Pass the order's returned `grand_total` (including any tip); don't compute or alter it
         client-side.
 
         An order that is already paid is refused with **`409 order_already_paid`**, and a cancelled order
@@ -49079,7 +49121,16 @@ components:
         total_amount:
           type: number
           format: float
+          description: Order amount after credit, excluding any tip.
           example: 2174.97
+        tip_amount:
+          type: number
+          description: Staff gratuity in major units, zero when no tip was added.
+          example: 5
+        grand_total:
+          type: number
+          description: Amount to collect in major units, equal to total_amount plus tip_amount.
+          example: 2179.97
         billing_address:
           $ref: '#/components/schemas/Address'
         shipping_address:

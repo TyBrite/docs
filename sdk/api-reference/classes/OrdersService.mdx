@@ -11,6 +11,12 @@ The `OrdersService` class (accessed via `client.orders`) covers the order lifecy
 
 Responses common to every service, such as `402 subscription_expired` and `403 insufficient_scope`, are described under [Response Codes](/sdk/introduction#response-codes).
 
+## Pickup and local delivery tips
+
+A pending order for pickup or verified local delivery accepts an optional `tip_amount` in the store currency. Omitting it or specifying zero leaves the tip at zero. The order's `total_amount` excludes the tip. The returned `grand_total` is the amount to collect, including the tip after eligible store credit. For example, an order with a `total_amount` of 20 and a `tip_amount` of 3 has a `grand_total` of 23.
+
+The tip cannot change after creation. Payment verification covers the full amount. A tip outside the store's rules or on an ineligible delivery method returns an invalid request.
+
 ## 🔐 Security & Signing (HMAC)
 
 To prevent tampering, replay attacks, and duplicate processing of updates, `createOrder` and `updateOrder` require both an HMAC-SHA256 signature and a mandatory Idempotency Key.
