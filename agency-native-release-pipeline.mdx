@@ -1,0 +1,416 @@
+---
+title: "Release pipeline for your native apps"
+description: "Sign and upload each new Android, Windows, macOS and iPhone build with your own keys, using a pipeline token and a ready-made GitHub Actions workflow."
+---
+
+{/* HOLD: publish after the first macOS + iOS runner build passes */}
+
+# Release pipeline for your native apps
+
+The release pipeline signs and uploads your apps when a new build is ready, so a new version reaches your stores without anyone downloading, signing and uploading by hand. It runs in your own repository on your own CI. Every certificate, profile, keystore and store account is a secret you hold; none is shared with us.
+
+## The pipeline token
+
+An agency admin with the branding permission creates a pipeline token under **Agency Center → Native apps → Release pipeline**.
+
+- The token is shown once, at creation. Copy it then.
+- It is bound to your agency and cannot read another agency's builds.
+- It expires after a period you choose, from 1 to 365 days (90 by default). Up to 10 tokens can be live at once.
+- It is read-only. It can list the newest ready build of each platform and download that build's files, and it can do nothing else: it cannot request, cancel, release or change a build.
+- It is revoked at any time on the same tab, and revocation takes effect immediately. Revoking the token stops the pipeline.
+- The tab shows when each token was last used.
+
+The tab also shows the two values the workflow needs beside the token: the build address and the public key.
+
+## Set up
+
+1. Create a pipeline token and copy it.
+2. Save the workflow below as `.github/workflows/agency-release.yml` in your own repository.
+3. Add the secrets and variables in the next section, for the apps you release.
+4. Set the repository variable for each app you want released to `true`: `ENABLE_IOS`, `ENABLE_MACOS`, `ENABLE_ANDROID`, `ENABLE_WINDOWS`.
+5. Run **Release my native apps** once from the Actions tab.
+
+The workflow then runs every six hours. It takes the newest ready build of each enabled app, verifies each download against its checksum, signs it with your keys and uploads it. It records each released build with a `gc-native-<build id>` tag and skips a build that already has one. Running it manually with **force** processes the newest build again.
+
+| App | Signed with | Goes to |
+|---|---|---|
+| iPhone | Apple Distribution certificate and an App Store provisioning profile | TestFlight and App Store Connect, uploaded by `xcodebuild -exportArchive` with an App Store Connect API key |
+| macOS | Developer ID Application certificate with the hardened runtime; notarised and stapled | A disk image and, with your own update key, your update feed |
+| Android | Your upload keystore | A Google Play track, internal by default |
+| Windows | Your code-signing certificate | Your update feed |
+
+## Secrets and variables
+
+Add these under **Settings → Secrets and variables → Actions** in your repository.
+
+**Always required**
+
+| Name | Kind | Value |
+|---|---|---|
+| `GC_NATIVE_TOKEN` | Secret | The pipeline token. |
+| `GC_NATIVE_API` | Variable | The build address shown beside the token. |
+| `GC_NATIVE_API_KEY` | Variable | The public key shown beside the token. |
+
+**iPhone**
+
+| Name | Kind | Value |
+|---|---|---|
+| `IOS_DIST_CERT_P12_BASE64` | Secret | Your Apple Distribution certificate, exported as `.p12`, base64-encoded. |
+| `IOS_DIST_CERT_PASSWORD` | Secret | The `.p12` password. |
+| `IOS_PROFILE_BASE64` | Secret | The App Store provisioning profile for your app's identifier, base64-encoded. |
+| `ASC_KEY_P8_BASE64` | Secret | An App Store Connect API key (`.p8`), base64-encoded. |
+| `ASC_KEY_ID`, `ASC_ISSUER_ID` | Variables | The key's id and issuer id. |
+| `APPLE_TEAM_ID`, `IOS_PROFILE_NAME` | Variables | Your team id and the profile's name. |
+
+**macOS**
+
+| Name | Kind | Value |
+|---|---|---|
+| `MAC_DEVID_CERT_P12_BASE64` | Secret | Your Developer ID Application certificate, `.p12`, base64-encoded. |
+| `MAC_DEVID_CERT_PASSWORD` | Secret | The `.p12` password. |
+| `ASC_KEY_P8_BASE64` | Secret | The same App Store Connect key; it signs the notarisation request. |
+| `MAC_SIGN_IDENTITY` | Variable | For example `Developer ID Application: Your Company (TEAMID1234)`. |
+
+**Android**
+
+| Name | Kind | Value |
+|---|---|---|
+| `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD` | Secrets | Your upload keystore, base64-encoded, and its passwords. |
+| `ANDROID_KEY_ALIAS`, `ANDROID_PACKAGE` | Variables | The key alias and your app's package identifier. |
+| `PLAY_SERVICE_ACCOUNT_JSON` | Secret | A Google Play service account with release rights. |
+
+**Windows, and the update feed for Windows and macOS**
+
+| Name | Kind | Value |
+|---|---|---|
+| `WIN_CERT_PFX_BASE64`, `WIN_CERT_PASSWORD` | Secrets | Your code-signing certificate and its password. |
+| `UPDATER_PRIVATE_KEY`, `UPDATER_PRIVATE_KEY_PASSWORD` | Secrets | Your update private key and its password. Required only when you chose your own update key. |
+| `FEED_S3_KEY_ID`, `FEED_S3_SECRET` | Secrets | Access credentials for the storage that serves your update feed. |
+| `FEED_S3_ENDPOINT`, `FEED_S3_BUCKET`, `FEED_PUBLIC_BASE` | Variables | Where your `latest.json` and installers are served from. |
+
+## Before the first run
+
+- The macOS and iPhone apps are launched before you receive them, but certificates, profile names and team ids differ for every account, so watch the first signing run.
+- Exporting an unsigned iPhone archive depends on your profile and entitlements matching the app. If `xcodebuild -exportArchive` refuses, sign with `fastlane run resign` instead.
+- The workflow does not decide what to release. It releases what is newest and ready. Switch an app off by clearing its `ENABLE_*` variable.
+- For the update feed, merge the new entries into your `latest.json` using the uploaded files and signatures.
+
+## Workflow
+
+```yaml
+# Your release pipeline for the apps built under your name.
+# Copy this file to .github/workflows/ in YOUR OWN repository. It downloads the newest unsigned build of each app, signs it with YOUR keys,
+# and uploads it to YOUR App Store Connect, Play Console and update feed. The platform never sees your keys, and this file contains none.
+# Turn each app on by setting its repository variable (Settings -> Secrets and variables -> Actions -> Variables) to true:
+#   ENABLE_IOS  ENABLE_MACOS  ENABLE_ANDROID  ENABLE_WINDOWS
+#
+# Always required
+#   secret  GC_NATIVE_TOKEN             the access token made on the Native apps page (Release pipeline tab)
+#   var     GC_NATIVE_API               the address shown beside the token in Agency Center
+#   var     GC_NATIVE_API_KEY           the public key shown beside the token
+# iPhone (App Store Connect / TestFlight)
+#   secret  IOS_DIST_CERT_P12_BASE64    your Apple Distribution certificate, exported as .p12, base64
+#   secret  IOS_DIST_CERT_PASSWORD      the .p12 password
+#   secret  IOS_PROFILE_BASE64          the App Store provisioning profile for your app's bundle id, base64
+#   secret  ASC_KEY_P8_BASE64           an App Store Connect API key (.p8), base64
+#   var     ASC_KEY_ID  ASC_ISSUER_ID   that key's id and issuer id
+#   var     APPLE_TEAM_ID  IOS_PROFILE_NAME   your team id and the profile's name
+# Mac (Developer ID, notarisation)
+#   secret  MAC_DEVID_CERT_P12_BASE64   your "Developer ID Application" certificate, .p12, base64
+#   secret  MAC_DEVID_CERT_PASSWORD     the .p12 password
+#   secret  ASC_KEY_P8_BASE64           (the same App Store Connect key signs the notarisation request)
+#   var     MAC_SIGN_IDENTITY           for example: Developer ID Application: Your Company (TEAMID1234)
+# Android (Google Play)
+#   secret  ANDROID_KEYSTORE_BASE64  ANDROID_KEYSTORE_PASSWORD  ANDROID_KEY_PASSWORD   your upload keystore
+#   var     ANDROID_KEY_ALIAS   ANDROID_PACKAGE
+#   secret  PLAY_SERVICE_ACCOUNT_JSON   a Play Console service account with release rights
+# Windows (code signing) and your update feed
+#   secret  WIN_CERT_PFX_BASE64  WIN_CERT_PASSWORD     your code-signing certificate
+#   secret  UPDATER_PRIVATE_KEY  UPDATER_PRIVATE_KEY_PASSWORD   only when you chose "Update from my own feed"
+#   secret  FEED_S3_KEY_ID  FEED_S3_SECRET   var FEED_S3_ENDPOINT  FEED_S3_BUCKET  FEED_PUBLIC_BASE   where your latest.json and installers are served from
+name: Release my native apps
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Process the newest build again even if it was already released'
+        type: boolean
+        default: false
+
+concurrency:
+  group: release-native-apps
+  cancel-in-progress: false
+
+permissions:
+  contents: write   # tags record what was released
+
+jobs:
+  latest:
+    name: Find the newest builds
+    runs-on: ubuntu-latest
+    outputs:
+      builds: ${{ steps.list.outputs.builds }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: list
+        env:
+          GC_NATIVE_TOKEN: ${{ secrets.GC_NATIVE_TOKEN }}
+          API: ${{ vars.GC_NATIVE_API }}
+          KEY: ${{ vars.GC_NATIVE_API_KEY }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          out=$(curl -fsS --max-time 30 -X POST "$API" -H "apikey: $KEY" -H "X-Agency-Native-Token: $GC_NATIVE_TOKEN" \
+            -H 'Content-Type: application/json' -d '{"action":"pipeline_latest"}')
+          # Keep only builds not yet released (a tag per build id records it), for the apps switched on.
+          todo='[]'
+          for row in $(echo "$out" | jq -c '.builds[]'); do
+            id=$(echo "$row" | jq -r .build_id); p=$(echo "$row" | jq -r .platform)
+            en=$(case "$p" in ios) echo "${{ vars.ENABLE_IOS }}";; macos) echo "${{ vars.ENABLE_MACOS }}";; android) echo "${{ vars.ENABLE_ANDROID }}";; windows) echo "${{ vars.ENABLE_WINDOWS }}";; esac)
+            [ "$en" = "true" ] || continue
+            if git rev-parse -q --verify "refs/tags/gc-native-$id" >/dev/null && [ "$FORCE" != "true" ]; then continue; fi
+            todo=$(echo "$todo" | jq -c --argjson r "$row" '. + [$r]')
+          done
+          echo "builds=$todo" >> "$GITHUB_OUTPUT"
+          echo "to release: $todo" | head -c 2000
+
+  ios:
+    name: iPhone to TestFlight
+    needs: latest
+    if: contains(fromJSON(needs.latest.outputs.builds).*.platform, 'ios')
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and verify
+        env:
+          GC_NATIVE_TOKEN: ${{ secrets.GC_NATIVE_TOKEN }}
+          API: ${{ vars.GC_NATIVE_API }}
+          KEY: ${{ vars.GC_NATIVE_API_KEY }}
+          BUILDS: ${{ needs.latest.outputs.builds }}
+        run: |
+          set -euo pipefail
+          b=$(echo "$BUILDS" | jq -c '.[] | select(.platform=="ios")')
+          echo "BUILD_ID=$(echo "$b" | jq -r .build_id)" >> "$GITHUB_ENV"
+          f=$(echo "$b" | jq -c '.files[] | select(.kind=="xcarchive")')
+          r=$(curl -fsS -X POST "$API" -H "apikey: $KEY" -H "X-Agency-Native-Token: $GC_NATIVE_TOKEN" -H 'Content-Type: application/json' \
+            -d "{\"action\":\"pipeline_download\",\"build_id\":\"$(echo "$b" | jq -r .build_id)\",\"kind\":\"xcarchive\"}")
+          curl -fsS -o archive.zip "$(echo "$r" | jq -r .url)"
+          echo "$(echo "$f" | jq -r .sha256)  archive.zip" | shasum -a 256 -c -
+          ditto -x -k archive.zip .
+          ls -d *.xcarchive
+      - name: Sign with your distribution certificate and upload
+        env:
+          CERT: ${{ secrets.IOS_DIST_CERT_P12_BASE64 }}
+          CERT_PW: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
+          PROFILE: ${{ secrets.IOS_PROFILE_BASE64 }}
+          ASC_KEY: ${{ secrets.ASC_KEY_P8_BASE64 }}
+          ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+          TEAM: ${{ vars.APPLE_TEAM_ID }}
+          PROFILE_NAME: ${{ vars.IOS_PROFILE_NAME }}
+        run: |
+          set -euo pipefail
+          kc="$RUNNER_TEMP/build.keychain"; pw=$(uuidgen)
+          security create-keychain -p "$pw" "$kc"; security set-keychain-settings -lut 21600 "$kc"; security unlock-keychain -p "$pw" "$kc"
+          echo "$CERT" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -P "$CERT_PW" -A -t cert -f pkcs12 -k "$kc"
+          security set-key-partition-list -S apple-tool:,apple: -k "$pw" "$kc" >/dev/null
+          security list-keychains -d user -s "$kc" login.keychain
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          echo "$PROFILE" | base64 --decode > "$HOME/Library/MobileDevice/Provisioning Profiles/app.mobileprovision"
+          mkdir -p "$HOME/private_keys"; echo "$ASC_KEY" | base64 --decode > "$HOME/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+          archive=$(ls -d *.xcarchive)
+          bundle=$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleIdentifier' "$archive/Info.plist")
+          cat > ExportOptions.plist <<PL
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>$TEAM</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>Apple Distribution</string>
+            <key>provisioningProfiles</key><dict><key>$bundle</key><string>$PROFILE_NAME</string></dict>
+            <key>uploadSymbols</key><true/>
+          </dict></plist>
+          PL
+          xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist ExportOptions.plist -exportPath export \
+            -authenticationKeyPath "$HOME/private_keys/AuthKey_${ASC_KEY_ID}.p8" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+      - name: Record it
+        run: git tag "gc-native-$BUILD_ID" && git push origin "gc-native-$BUILD_ID"
+
+  macos:
+    name: Mac to notarised disk image
+    needs: latest
+    if: contains(fromJSON(needs.latest.outputs.builds).*.platform, 'macos')
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and verify
+        env:
+          GC_NATIVE_TOKEN: ${{ secrets.GC_NATIVE_TOKEN }}
+          API: ${{ vars.GC_NATIVE_API }}
+          KEY: ${{ vars.GC_NATIVE_API_KEY }}
+          BUILDS: ${{ needs.latest.outputs.builds }}
+        run: |
+          set -euo pipefail
+          b=$(echo "$BUILDS" | jq -c '.[] | select(.platform=="macos")')
+          echo "BUILD_ID=$(echo "$b" | jq -r .build_id)" >> "$GITHUB_ENV"
+          f=$(echo "$b" | jq -c '.files[] | select(.kind=="app_zip")')
+          r=$(curl -fsS -X POST "$API" -H "apikey: $KEY" -H "X-Agency-Native-Token: $GC_NATIVE_TOKEN" -H 'Content-Type: application/json' \
+            -d "{\"action\":\"pipeline_download\",\"build_id\":\"$(echo "$b" | jq -r .build_id)\",\"kind\":\"app_zip\"}")
+          curl -fsS -o app.zip "$(echo "$r" | jq -r .url)"
+          echo "$(echo "$f" | jq -r .sha256)  app.zip" | shasum -a 256 -c -
+          ditto -x -k app.zip app
+          ls -d app/*.app
+      - name: Sign, notarise, staple
+        env:
+          CERT: ${{ secrets.MAC_DEVID_CERT_P12_BASE64 }}
+          CERT_PW: ${{ secrets.MAC_DEVID_CERT_PASSWORD }}
+          IDENTITY: ${{ vars.MAC_SIGN_IDENTITY }}
+          ASC_KEY: ${{ secrets.ASC_KEY_P8_BASE64 }}
+          ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          kc="$RUNNER_TEMP/build.keychain"; pw=$(uuidgen)
+          security create-keychain -p "$pw" "$kc"; security set-keychain-settings -lut 21600 "$kc"; security unlock-keychain -p "$pw" "$kc"
+          echo "$CERT" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -P "$CERT_PW" -A -t cert -f pkcs12 -k "$kc"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -k "$pw" "$kc" >/dev/null
+          security list-keychains -d user -s "$kc" login.keychain
+          echo "$ASC_KEY" | base64 --decode > "$RUNNER_TEMP/AuthKey.p8"
+          app=$(ls -d app/*.app); name=$(basename "$app" .app)
+          # 1. sign the app (hardened runtime and a secure timestamp are what notarisation requires)
+          codesign --force --options runtime --timestamp --sign "$IDENTITY" "$app"
+          codesign --verify --strict --verbose=2 "$app"
+          # 2. notarise the app and staple the ticket to it
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/notarise.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/notarise.zip" --key "$RUNNER_TEMP/AuthKey.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --wait
+          xcrun stapler staple "$app"
+          # 3. the disk image: sign, notarise, staple
+          mkdir dmg && ditto "$app" "dmg/$name.app" && ln -s /Applications dmg/Applications
+          hdiutil create -volname "$name" -srcfolder dmg -ov -format UDZO "$name.dmg"
+          codesign --force --timestamp --sign "$IDENTITY" "$name.dmg"
+          xcrun notarytool submit "$name.dmg" --key "$RUNNER_TEMP/AuthKey.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --wait
+          xcrun stapler staple "$name.dmg"
+          spctl -a -t open --context context:primary-signature -v "$name.dmg"
+          echo "NAME=$name" >> "$GITHUB_ENV"
+      - name: Publish to your update feed
+        if: ${{ vars.FEED_S3_BUCKET != '' }}
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.FEED_S3_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.FEED_S3_SECRET }}
+          AWS_DEFAULT_REGION: auto
+          ENDPOINT: ${{ vars.FEED_S3_ENDPOINT }}
+          BUCKET: ${{ vars.FEED_S3_BUCKET }}
+        run: |
+          set -euo pipefail
+          aws s3 cp "$NAME.dmg" "s3://$BUCKET/desktop/$NAME-$BUILD_ID.dmg" --endpoint-url "$ENDPOINT"
+          # With "Update from my own feed": sign the stapled app archive with your updater key and publish latest.json.
+          if [ -n "${{ secrets.UPDATER_PRIVATE_KEY }}" ]; then
+            tar -czf "$NAME.app.tar.gz" -C app "$NAME.app"
+            npx --yes @tauri-apps/cli@2 signer sign -k "${{ secrets.UPDATER_PRIVATE_KEY }}" -p "${{ secrets.UPDATER_PRIVATE_KEY_PASSWORD }}" "$NAME.app.tar.gz"
+            aws s3 cp "$NAME.app.tar.gz" "s3://$BUCKET/desktop/$NAME-$BUILD_ID.app.tar.gz" --endpoint-url "$ENDPOINT"
+            aws s3 cp "$NAME.app.tar.gz.sig" "s3://$BUCKET/desktop/$NAME-$BUILD_ID.app.tar.gz.sig" --endpoint-url "$ENDPOINT"
+            echo "Merge the darwin entries of your latest.json with these two files (url and signature)."
+          fi
+      - name: Record it
+        run: git tag "gc-native-$BUILD_ID" && git push origin "gc-native-$BUILD_ID"
+
+  android:
+    name: Android to Google Play
+    needs: latest
+    if: contains(fromJSON(needs.latest.outputs.builds).*.platform, 'android')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download, verify, sign
+        env:
+          GC_NATIVE_TOKEN: ${{ secrets.GC_NATIVE_TOKEN }}
+          API: ${{ vars.GC_NATIVE_API }}
+          KEY: ${{ vars.GC_NATIVE_API_KEY }}
+          BUILDS: ${{ needs.latest.outputs.builds }}
+          KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PW: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PW: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ALIAS: ${{ vars.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          b=$(echo "$BUILDS" | jq -c '.[] | select(.platform=="android")')
+          echo "BUILD_ID=$(echo "$b" | jq -r .build_id)" >> "$GITHUB_ENV"
+          f=$(echo "$b" | jq -c '.files[] | select(.kind=="aab")')
+          r=$(curl -fsS -X POST "$API" -H "apikey: $KEY" -H "X-Agency-Native-Token: $GC_NATIVE_TOKEN" -H 'Content-Type: application/json' \
+            -d "{\"action\":\"pipeline_download\",\"build_id\":\"$(echo "$b" | jq -r .build_id)\",\"kind\":\"aab\"}")
+          curl -fsS -o app.aab "$(echo "$r" | jq -r .url)"
+          echo "$(echo "$f" | jq -r .sha256)  app.aab" | sha256sum -c -
+          echo "$KS" | base64 --decode > upload.jks
+          jarsigner -sigalg SHA256withRSA -digestalg SHA-256 -keystore upload.jks -storepass "$KS_PW" -keypass "$KEY_PW" app.aab "$ALIAS"
+          jarsigner -verify app.aab
+      - uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: ${{ vars.ANDROID_PACKAGE }}
+          releaseFiles: app.aab
+          track: internal
+          status: completed
+      - name: Record it
+        run: git tag "gc-native-$BUILD_ID" && git push origin "gc-native-$BUILD_ID"
+
+  windows:
+    name: Windows to your feed
+    needs: latest
+    if: contains(fromJSON(needs.latest.outputs.builds).*.platform, 'windows')
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download, verify, sign
+        env:
+          GC_NATIVE_TOKEN: ${{ secrets.GC_NATIVE_TOKEN }}
+          API: ${{ vars.GC_NATIVE_API }}
+          KEY: ${{ vars.GC_NATIVE_API_KEY }}
+          BUILDS: ${{ needs.latest.outputs.builds }}
+          PFX: ${{ secrets.WIN_CERT_PFX_BASE64 }}
+          PFX_PW: ${{ secrets.WIN_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          b=$(echo "$BUILDS" | jq -c '.[] | select(.platform=="windows")')
+          echo "BUILD_ID=$(echo "$b" | jq -r .build_id)" >> "$GITHUB_ENV"
+          f=$(echo "$b" | jq -c '.files[] | select(.kind=="installer")')
+          r=$(curl -fsS -X POST "$API" -H "apikey: $KEY" -H "X-Agency-Native-Token: $GC_NATIVE_TOKEN" -H 'Content-Type: application/json' \
+            -d "{\"action\":\"pipeline_download\",\"build_id\":\"$(echo "$b" | jq -r .build_id)\",\"kind\":\"installer\"}")
+          curl -fsS -o setup.exe "$(echo "$r" | jq -r .url)"
+          echo "$(echo "$f" | jq -r .sha256)  setup.exe" | sha256sum -c -
+          echo "$PFX" | base64 --decode > cert.pfx
+          signtool="$(ls -d "/c/Program Files (x86)/Windows Kits/10/bin/"*/x64 | sort -V | tail -1)/signtool.exe"
+          "$signtool" sign //fd sha256 //tr http://timestamp.digicert.com //td sha256 //f cert.pfx //p "$PFX_PW" setup.exe
+          "$signtool" verify //pa setup.exe
+      - name: Publish to your update feed
+        if: ${{ vars.FEED_S3_BUCKET != '' }}
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.FEED_S3_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.FEED_S3_SECRET }}
+          AWS_DEFAULT_REGION: auto
+          ENDPOINT: ${{ vars.FEED_S3_ENDPOINT }}
+          BUCKET: ${{ vars.FEED_S3_BUCKET }}
+        run: |
+          set -euo pipefail
+          aws s3 cp setup.exe "s3://$BUCKET/desktop/setup-$BUILD_ID.exe" --endpoint-url "$ENDPOINT"
+          if [ -n "${{ secrets.UPDATER_PRIVATE_KEY }}" ]; then
+            npx --yes @tauri-apps/cli@2 signer sign -k "${{ secrets.UPDATER_PRIVATE_KEY }}" -p "${{ secrets.UPDATER_PRIVATE_KEY_PASSWORD }}" setup.exe
+            aws s3 cp setup.exe.sig "s3://$BUCKET/desktop/setup-$BUILD_ID.exe.sig" --endpoint-url "$ENDPOINT"
+            echo "Merge the windows entries of your latest.json with these two files (url and signature)."
+          fi
+      - name: Record it
+        run: git tag "gc-native-$BUILD_ID" && git push origin "gc-native-$BUILD_ID"
+```
+
+**Reference:** [Native apps under your own brand](/agency-native-apps) · [Agencies](/agencies)

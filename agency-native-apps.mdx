@@ -1,0 +1,150 @@
+---
+title: "Native apps under your own brand"
+description: "Receive Android, Windows, macOS and iPhone apps carrying your name, icon and domain, then sign and publish them yourself with your own certificates, accounts and update key."
+---
+
+{/* HOLD: publish after the first macOS + iOS runner build passes */}
+
+# Native apps under your own brand
+
+An agency can ship the merchant app as an Android app, an iPhone app, a Windows desktop app and a macOS desktop app that carry its own name, icon and domain. You receive builds that are not yet signed for release, sign them with your own keys and certificates, and publish them under your own developer accounts. Nothing is released in your name until you release it, in the same way that the [API specification and client library](/agencies#your-api-on-your-own-domain) you publish are yours to release.
+
+## What you receive
+
+Each build is made from your branding. You set these once under **Agency Center → Native apps**:
+
+| Setting | What it controls |
+|---|---|
+| App name | The label on the device, the installer and the window title. 1 to 30 characters. |
+| Package identifier | The reverse-domain identifier of the app, such as `com.yourbrand.shop`. It is unique across all agencies and cannot change after a build is released, because a store treats a new identifier as a new app. |
+| Icons and launch art | A 1024 px square app icon, a 432 px square adaptive foreground and a launch image of at least 1242 px on each side. |
+| Colours | Your primary and accent colours, used for the status bar and launch screen. |
+| Store host | The address your merchants already use for your platform, so the installed app opens as your platform. |
+| API host | Your own API host, allowed for the app's network requests. |
+
+The app's address and API host are chosen from your live domains. A custom domain is used first; when you have none, the address issued by the platform is used.
+
+The installed app shows your name wherever a person sees it: the home screen, the installer, the window, the tray and the printer and autostart entries on desktop. Inside the app, merchants see the same branding they see in the browser.
+
+| Platform | What you download |
+|---|---|
+| Android | An app bundle and an installable package, unsigned. |
+| Windows | An installer, unsigned. |
+| macOS | A universal app (Apple silicon and Intel) as a disk image and as a zipped app, not yet signed with a Developer ID or notarised. |
+| iPhone | A device archive, zipped, not yet signed with a distribution certificate. |
+
+Every build is launched before it is offered. The Windows, Android and macOS apps are started and must still be running after a short wait with no fatal error, and the iPhone app is installed and launched in a simulator. Each build also carries your identifier and name and none of the platform's own. The iPhone device archive itself cannot run without signing, so it is built from the same project as the simulator build that was launched.
+
+## Requesting and downloading a build
+
+Request a build for a platform from the Native apps page. Each request is a build of one platform at one version, and the page lists its progress, version, size, SHA-256 checksum and release notes. When a build is ready you download it through a short-lived link available only to members of your agency. Files are private to your agency and are never listed publicly.
+
+A limited number of builds can be requested per day, and one build per platform is open at a time. There is no charge for signable builds.
+
+## Signing and publishing
+
+Builds arrive unsigned for release. You hold every signing credential, and none of them is shared with us. Check the SHA-256 shown on the Native apps page before you sign a downloaded file.
+
+### Android
+
+Sign the bundle with your own upload key using `jarsigner` and publish it to Google Play under your developer account, or sign the APK and distribute it directly.
+
+### Windows
+
+Sign the installer with your own code-signing certificate using `signtool`, and distribute it from your site or through a store you hold an account with.
+
+### macOS
+
+Signing requires an Apple Developer account and a **Developer ID Application** certificate.
+
+1. Unzip the downloaded app: `ditto -x -k <file>.zip .`
+2. Sign it with the hardened runtime and a secure timestamp, then verify:
+
+   ```bash
+   codesign --force --options runtime --timestamp \
+     --sign "Developer ID Application: Your Company (TEAMID)" "App.app"
+   codesign --verify --strict --verbose=2 "App.app"
+   ```
+3. Notarise it with `notarytool`, using an App Store Connect API key, and wait for the result:
+
+   ```bash
+   ditto -c -k --keepParent "App.app" notarise.zip
+   xcrun notarytool submit notarise.zip --key AuthKey.p8 --key-id <KEYID> --issuer <ISSUER> --wait
+   ```
+4. Attach the notarisation ticket: `xcrun stapler staple "App.app"`.
+5. To distribute a disk image, build one from the stapled app, sign it with the same certificate, then notarise and staple the image in the same way. `spctl -a -t open --context context:primary-signature -v "App.dmg"` reports `accepted` when the image is ready.
+
+### iPhone
+
+An iPhone app can be distributed only through Apple, so signing requires your own Apple Developer account, an **Apple Distribution** certificate and an **App Store** provisioning profile for your app's identifier.
+
+1. Unzip the downloaded archive: `ditto -x -k <file>.zip .` produces `App.xcarchive`.
+2. Install the certificate in your keychain and the provisioning profile in `~/Library/MobileDevice/Provisioning Profiles/`.
+3. Describe the export in `ExportOptions.plist`: method `app-store-connect`, your team id, manual signing, the signing certificate `Apple Distribution` and a map from your identifier to the profile name. Set the destination to `upload` to send the app straight to App Store Connect, or to `export` to write an `.ipa`.
+4. Export, which re-signs the app with your certificate and profile:
+
+   ```bash
+   xcodebuild -exportArchive -archivePath App.xcarchive \
+     -exportOptionsPlist ExportOptions.plist -exportPath export \
+     -authenticationKeyPath AuthKey.p8 -authenticationKeyID <KEYID> -authenticationKeyIssuerID <ISSUER>
+   ```
+5. If you exported an `.ipa`, upload it with `xcrun altool --upload-app` or the Transporter app. The app then appears in TestFlight and App Store Connect.
+6. Complete the store listing and answer Apple's export-compliance question in App Store Connect. The app uses HTTPS and standard platform encryption only.
+
+If `xcodebuild -exportArchive` refuses the archive for your account, re-sign it with `fastlane run resign` or with `codesign` and the profile's entitlements.
+
+A build is never submitted to a store on your behalf. After you release a build, mark it **Released** on the Native apps page so your team can see which version is live.
+
+Signing in with a link that returns to the app opens it through the app's own address scheme on iPhone.
+
+## Push notifications
+
+The iPhone and Android apps receive push notifications that are sent with your own credentials. Merchants receive the same events they receive in the platform app, delivered through your app and shown under your name. Windows and macOS apps show system notifications while the app is running and need no credentials.
+
+Set up push under **Agency Center → Native apps → Push notifications**.
+
+### iPhone
+
+1. In your Apple Developer account, open **Certificates, Identifiers & Profiles → Keys** and create a key with **Apple Push Notifications service** enabled. Download the `.p8` file.
+2. Confirm that the App ID for your identifier has the **Push Notifications** capability, and that the provisioning profile you sign with includes it.
+3. Upload the authentication key (`.p8`) with its **Key ID** and your **Team ID**.
+
+### Android
+
+1. In your Firebase project, add an Android app with your package identifier and download its `google-services.json`.
+2. Enable Cloud Messaging for the project and create a service-account key (JSON).
+3. Upload `google-services.json` and the service-account key.
+
+### After setup
+
+- Credentials are stored encrypted and are never shown again; the page displays them masked.
+- Once credentials are present, the next build includes push automatically. The iPhone build carries the push entitlement and the Android build carries the Firebase configuration. A build made before the credentials were added must be rebuilt.
+- **Send test notification** sends a notification to your own signed-in device so you can confirm the setup.
+- Replacing or removing credentials takes effect for the next send.
+
+## Shipping updates
+
+- **Android and iPhone** apps update through the store they were installed from.
+- **Windows and macOS** apps distributed directly choose one of two modes under Native apps:
+  - **No updater.** Merchants download the new installer or disk image to update.
+  - **Your own update key.** You generate an update signing key pair and give us the public key only. It is built into your app, and the app accepts only updates signed with the matching private key, which stays with you. You sign each update and serve the update feed from your own address. For macOS the update is a compressed archive of the stapled app, signed with the update key.
+
+### Rebuilds on every platform release
+
+Each time the platform releases a new version, a new build of every platform you have already built is queued for you automatically. When it is ready, the Agency Center bell shows "A new app build is ready to sign" and the agency owner receives an email that links to the Native apps page. Nothing is published for you: the new build waits until you sign and release it, by hand or through your [release pipeline](/agency-native-release-pipeline).
+
+A rebuild is skipped while another build of that platform is waiting or running, or while your saved branding is incomplete. Automatic rebuilds are on by default and are switched on or off per agency on the **Release pipeline** tab of Native apps. Rebuilds queued this way do not count against your daily request allowance. You can still request a build yourself at any time.
+
+## Release pipeline
+
+The [release pipeline](/agency-native-release-pipeline) signs and uploads new builds without anyone downloading them by hand. You create a pipeline token in the Agency Center and run a ready-made workflow in your own repository, with your own keys.
+
+## What the build contains
+
+A build contains the compiled app that renders the screens, as the web app does in a browser. It contains no source code, server code or source maps, and a build is refused if any such file, or any secret, is found in the output.
+
+## Not offered
+
+- **Publishing on your behalf.** Store submission and signing are always yours.
+
+**Reference:** [Agencies](/agencies) · [Your API, on your own domain](/agencies#your-api-on-your-own-domain) · [Release pipeline](/agency-native-release-pipeline)
