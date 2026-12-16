@@ -121,10 +121,22 @@ const { recommendations } = await client.recommendations.getRecommendations({
 | `requestBody.productId` | `string` | Required for `similar`, `also-bought`, and `bundle`. An optional explicit anchor for `next`. |
 | `requestBody.sessionId` | `string` | Used with `next`. The shopper's current browsing-session identifier; the most recent product viewed/added in that session is used as the anchor when `productId` is omitted. |
 | `requestBody.limit` | `number` | Optional. Maximum number of suggestions to return. |
+| `xLimitedKey` | `string` | Optional. The publishable key of a limited storefront this call serves, sent as the `X-Limited-Key` header. Restricts the suggestions to that key's part of the catalogue. |
 
 For `personalized`, identify the shopper with one of the credential headers `x-auth-token`,
 `x-external-auth`, or `x-idp-token` on the request. Personalization is keyed to whoever that credential
 resolves to; with no valid credential the response falls back to trending.
+
+### Recommendations for a limited storefront
+
+A storefront that runs on a [limited publishable key](/authentication#limited-publishable-keys) receives recommendations restricted to its own products when its server passes that publishable key as `xLimitedKey`, alongside the secret key. Suggestions are then drawn only from products inside the key's part of the catalogue and topped up from its other online products, and an anchor `productId` outside it answers `404`. The header only narrows the answer: it names an active, limited publishable key of the same store and environment as the secret key. Without it, suggestions cover the whole store.
+
+```typescript Limited storefront
+const { recommendations } = await client.recommendations.getRecommendations({
+  requestBody: { type: 'trending', limit: 8 },
+  xLimitedKey: process.env.LIMITED_STOREFRONT_PK, // the storefront's tybrite_pk_* key
+});
+```
 
 ---
 
@@ -214,9 +226,9 @@ This endpoint is `POST` and **requires a Secret Key**.
 | Code | Meaning |
 | :--- | :--- |
 | `200` | Recommendations returned (possibly via fallback — check `fallbackUsed`). |
-| `400` | Invalid `type` enum or missing required field (`productId` for `similar`/`also-bought`/`bundle`). |
+| `400` | Invalid `type` enum or missing required field (`productId` for `similar`/`also-bought`/`bundle`), or an `X-Limited-Key` that names a publishable key with no limit. |
 | `401` | Invalid or missing API key. |
-| `403` | Publishable key supplied — recommendations require a Secret Key. A shopper credential for a closed customer account returns `403` with `account_closed` (see [Closed customer accounts](/sdk/customers-and-auth#closed-customer-accounts)). |
+| `403` | Publishable key supplied — recommendations require a Secret Key. Also returned when `X-Limited-Key` does not name an active, limited publishable key of the same store and environment. A shopper credential for a closed customer account returns `403` with `account_closed` (see [Closed customer accounts](/sdk/customers-and-auth#closed-customer-accounts)). |
 | `404` | `productId` was provided but the product was not found (applies to `similar`, `bundle`, and `also-bought`). |
 | `429` | Rate limit exceeded. |
 | `500` | Internal server error or upstream AI service failure. |
