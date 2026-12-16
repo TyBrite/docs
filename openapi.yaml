@@ -381,7 +381,7 @@ info:
     - `invalid_token` (401): The `x-auth-token` sign-in token is not valid for this store and environment
     - `invalid_confirmation_token` (403): The confirmation token sent with an agent checkout intent does not match the intent
     - `endpoint_not_allowed` (403): The key is limited to an approved list of endpoints, or is a publishable key limited to part of the catalogue, and this request is not on that list
-    - `out_of_scope` (403): The key is a publishable key limited to the products that carry any of its tags, and the request names a product, variant, promotion or review outside that slice. Nothing is written or reserved
+    - `out_of_scope` (403): The key is a publishable key limited to the products that carry any of its tags, and the request names a product, variant, promotion, review, offer or shipping, tax or Subscribe & Save quote line outside that slice. Nothing is written, reserved or priced
     - `not_found` (404): Resource not found
     - `invalid_request` (400): Malformed request or missing fields
     - `method_not_allowed` (405): The route does not accept the HTTP method used
@@ -3874,6 +3874,10 @@ paths:
       tags:
         - Products
       summary: List product collections
+      description: |-
+        **Limited publishable keys.** Only collections inside the key's part of the catalogue are returned:
+        those carrying one of its tags, those holding its products, and those the merchant included, less
+        those excluded for the key.
       security:
         - BearerAuth: []
       parameters:
@@ -3990,6 +3994,7 @@ paths:
       tags:
         - Products
       summary: Get product collection by ID
+      description: '**Limited publishable keys.** A collection outside the key''s part of the catalogue answers `404`.'
       security:
         - BearerAuth: []
       parameters:
@@ -4065,6 +4070,8 @@ paths:
         of the request, ranked in the rule's order, so its list changes as the catalogue and orders
         change. A collection with no members returns an empty array. A collection that does not
         exist, is inactive or has been deleted answers `404`.
+
+        **Limited publishable keys.** Only products inside the key's part of the catalogue are listed.
       security:
         - BearerAuth: []
       parameters:
@@ -6711,6 +6718,15 @@ paths:
         publishable key from a different mode than the secret key (test and live) is refused with
         `409 provider_misconfigured`. Apple Pay appears on the hosts registered for the store in Payments settings.
 
+        **Store payment rules:** the company that runs the store's platform can limit which providers the store accepts online, require one,
+        or make it the only one. A provider the store may not use is left out of `GET /v1/payments/methods` and refused here with
+        **`403 provider_not_allowed`** (`details.required_provider` names the provider the store must use, when there is one). When the rules
+        cannot be read the response is **`500 policy_unavailable`**; retry. A store that takes card payments through its platform's payment
+        account is charged by redirect only: `mode: "embedded"` returns `400 invalid_request`, and `save_payment_method` on an order that
+        keeps a card for renewals returns `409 rail_saved_card_unsupported`. Card checkout can also be refused with
+        `409 rail_connection_required` (the store has not connected its payment account yet), `409 rail_account_not_ready` (the account
+        has details outstanding) or `409 rail_paused` (the platform has paused card payments); the `message` says what to do.
+
         **PayPal (popup):**
         1. Initialize payment with amount and currency
         2. Use the returned `client_id` and `paypal_order_id` to render the PayPal Buttons popup in your frontend
@@ -7188,7 +7204,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFoundError'
         '409':
-          description: '`provider_not_live` — the payment method is still configured with test credentials and cannot take a real payment; the store must switch it to live mode first (a sandbox request is not affected). `provider_not_test_mode` — a sandbox request names a payment method that is connected with live credentials, so a test key cannot use it; use a live key, or connect the method in test mode. `idempotency_in_progress` — another request with the same `Idempotency-Key` is still being initialized; retry shortly with the same key.'
+          description: '`provider_not_live` — the payment method is still configured with test credentials and cannot take a real payment; the store must switch it to live mode first (a sandbox request is not affected). `provider_not_test_mode` — a sandbox request names a payment method that is connected with live credentials, so a test key cannot use it; use a live key, or connect the method in test mode. `idempotency_in_progress` — another request with the same `Idempotency-Key` is still being initialized; retry shortly with the same key. `rail_connection_required`, `rail_account_not_ready`, `rail_paused` and `rail_saved_card_unsupported` — the store takes card payments through its platform''s payment account and that account cannot take this payment yet (see the store payment rules above); a store on test credentials, or a test key on a live account, receives `provider_not_live` or `provider_not_test_mode`.'
           content:
             application/json:
               schema:
@@ -7206,6 +7222,18 @@ paths:
                     error:
                       code: provider_not_test_mode
                       message: stripe is connected with live credentials, so a test key cannot use it. Use a live key, or connect stripe in test mode to test payments.
+                rail_paused:
+                  summary: Card payments through the store's platform are paused
+                  value:
+                    error:
+                      code: rail_paused
+                      message: Card payments through Summit are paused right now. Try again later.
+                rail_account_not_ready:
+                  summary: The store's payment account is not finished
+                  value:
+                    error:
+                      code: rail_account_not_ready
+                      message: This store's payment account is not ready to take payments yet. Finish connecting it in Payment settings.
                 idempotency_in_progress:
                   summary: Same Idempotency-Key still in flight
                   value:
@@ -8028,6 +8056,9 @@ paths:
         ```
 
         **SDK example** (adds the Sony WH-1000XM4 default variant, $349.99):
+
+        **Limited publishable keys.** The returned cart contains only lines inside the key's part of the
+        catalogue.
       security:
         - BearerAuth: []
       parameters:
@@ -8196,6 +8227,9 @@ paths:
         (`x-auth-token`); anonymous carts are verified by `X-Session-Id`.
 
         **SDK example:**
+
+        **Limited publishable keys.** The returned cart contains only lines inside the key's part of the
+        catalogue.
       security:
         - BearerAuth: []
       parameters:
@@ -8456,6 +8490,11 @@ paths:
         their pre-login cart over.
 
         **SDK example:**
+
+        **Limited publishable keys.** Guest cart lines for products outside the key's part of the catalogue
+        are not merged and stay on the guest cart; their count is returned in the `X-Merge-Skipped-Out-Of-
+        Scope` response header. The returned cart contains only lines inside the key's part of the
+        catalogue.
       security:
         - BearerAuth: []
       parameters:
@@ -8508,6 +8547,8 @@ paths:
           headers:
             Tybrite-Environment:
               $ref: '#/components/headers/TybriteEnvironment'
+            X-Merge-Skipped-Out-Of-Scope:
+              $ref: '#/components/headers/MergeSkippedOutOfScope'
           content:
             application/json:
               schema:
@@ -10141,6 +10182,10 @@ paths:
         across all merchants in the marketplace; supported types: trending, new, also-bought,
         similar, personalized, bundle, next. Each item is stamped with its source merchant
         (`merchant_store_id`).
+
+        **Limited publishable keys.** Results are restricted to products inside the key's part of the
+        catalogue, and an anchor product outside it answers `404`. The route itself requires a secret key,
+        which cannot be limited.
       security:
         - BearerAuth: []
       parameters:
@@ -10623,6 +10668,10 @@ paths:
 
         Pass that `total_amount` to `createOrder`; `tax_amount` may be omitted there, and the order
         records the same figure.
+
+        **Limited publishable keys.** A line whose `item_code` names a product or variant outside the key's
+        part of the catalogue answers `403` with `out_of_scope`. An `item_code` that names nothing in the
+        catalogue is not checked.
       security:
         - BearerAuth: []
       requestBody:
@@ -10888,8 +10937,12 @@ paths:
           $ref: '#/components/responses/UnauthorizedError'
         '402':
           $ref: '#/components/responses/SubscriptionExpiredError'
+        '403':
+          $ref: '#/components/responses/ScopeForbiddenError'
         '429':
           $ref: '#/components/responses/RateLimitError'
+        '500':
+          $ref: '#/components/responses/ServerError'
   /v1/analytics/collect:
     post:
       operationId: collectAnalyticsEvent
@@ -25021,6 +25074,9 @@ paths:
 
         **Marketplace:** when called with a marketplace operator key, searches products across all
         merchants in the marketplace.
+
+        **Limited publishable keys.** Results are restricted to products inside the key's part of the
+        catalogue.
       security:
         - BearerAuth: []
       parameters:
@@ -30210,6 +30266,8 @@ paths:
 
         Responses are not cached at the edge. The browser may reuse them for about 30 seconds
         (`Cache-Control: private, max-age=30`) and they support ETag revalidation via `If-None-Match`.
+
+        **Limited publishable keys.** Available unchanged: store credit is not part of the catalogue.
       security:
         - BearerAuth: []
       parameters:
@@ -30308,7 +30366,12 @@ paths:
       tags:
         - Promotions
       summary: List promotions
-      description: Get active promotions, optionally filtered by cart total
+      description: |-
+        Get active promotions, optionally filtered by cart total
+
+        **Limited publishable keys.** Only promotions inside the key's part of the catalogue are returned:
+        those carrying one of its tags, those that apply to its products, and those the merchant included,
+        less those excluded for the key.
       security:
         - BearerAuth: []
       parameters:
@@ -30487,6 +30550,8 @@ paths:
         `store_id` (the `merchant_store_id` you received alongside the promotion).
         A marketplace key may read a single promotion this way; it cannot list
         promotions.
+
+        **Limited publishable keys.** A promotion outside the key's part of the catalogue answers `404`.
       security:
         - BearerAuth: []
       parameters:
@@ -30801,6 +30866,9 @@ paths:
         Use `applies_to` to tell where an offer is valid: `online` for a storefront, `pos` for a
         till, `all` for both. Pass the campaign id to the order you create and the discount is
         applied and validated server-side.
+
+        **Limited publishable keys.** A key limited to part of the catalogue receives only the campaigns the
+        merchant included for that key; with none included the list is empty.
       security:
         - BearerAuth: []
       parameters:
@@ -30861,6 +30929,8 @@ paths:
       description: |
         Returns one campaign, if it is running right now. A campaign that exists but is not currently
         running returns 404, the same as one that does not exist.
+
+        **Limited publishable keys.** A campaign the merchant did not include for the key answers `404`.
       security:
         - BearerAuth: []
       parameters:
@@ -30929,6 +30999,9 @@ paths:
         quote and the order both check that it is live, so it cannot be bought.
 
         Works with a publishable key.
+
+        **Limited publishable keys.** Only offers inside the key's part of the catalogue are
+        returned; a product outside it has no offers (an empty list).
       security:
         - BearerAuth: []
       parameters:
@@ -31015,6 +31088,9 @@ paths:
         quote is the same function that prices the order.
 
         Not cached. Works with a publishable key.
+
+        **Limited publishable keys.** A quote that names an offer or a product outside the key's part of the
+        catalogue answers `403` with `out_of_scope`.
       security:
         - BearerAuth: []
       requestBody:
@@ -31138,6 +31214,8 @@ paths:
         (a category **slug**), cap page size with `limit` (default 20, max 100), and page through with
         the `cursor` returned in `pagination.next_cursor` while `pagination.has_more` is `true`. Use
         `getPost` to fetch a single post's full `content`.
+
+        **Limited publishable keys.** Only posts inside the key's part of the catalogue are returned.
       security:
         - BearerAuth: []
       parameters:
@@ -31249,7 +31327,9 @@ paths:
       tags:
         - CMS
       summary: Get blog post by slug
-      description: 'Blog posts and lookbooks belong to the store''s plan: when the plan does not include them this returns `403` `feature_not_available`. The content is kept, and is served again as it was when the plan includes it. Retrieve a single published blog post by its URL slug, including full `content` and any linked products (for shoppable posts). `content` is an Editor.js document (`time`, `version`, `blocks`), or `null` for a post with no body; the block types and rendering rules are described on the `PostContent` schema. Read-only; accepts both publishable (`tybrite_pk_*`) and secret (`tybrite_sk_*`) API keys. Returns 404 if no published post matches the slug.'
+      description: |-
+        Blog posts and lookbooks belong to the store's plan: when the plan does not include them this returns `403` `feature_not_available`. The content is kept, and is served again as it was when the plan includes it. Retrieve a single published blog post by its URL slug, including full `content` and any linked products (for shoppable posts). `content` is an Editor.js document (`time`, `version`, `blocks`), or `null` for a post with no body; the block types and rendering rules are described on the `PostContent` schema. Read-only; accepts both publishable (`tybrite_pk_*`) and secret (`tybrite_sk_*`) API keys. Returns 404 if no published post matches the slug.
+        **Limited publishable keys.** A post outside the key's part of the catalogue answers `404`.
       security:
         - BearerAuth: []
       parameters:
@@ -31631,7 +31711,9 @@ paths:
       tags:
         - CMS
       summary: List lookbooks
-      description: 'Blog posts and lookbooks belong to the store''s plan: when the plan does not include them this returns `403` `feature_not_available`. The content is kept, and is served again as it was when the plan includes it. List the store''s published shoppable lookbooks (curated, image-led product galleries), newest first, with cursor-based pagination. Read-only; accepts both publishable (`tybrite_pk_*`) and secret (`tybrite_sk_*`) API keys.'
+      description: |-
+        Blog posts and lookbooks belong to the store's plan: when the plan does not include them this returns `403` `feature_not_available`. The content is kept, and is served again as it was when the plan includes it. List the store's published shoppable lookbooks (curated, image-led product galleries), newest first, with cursor-based pagination. Read-only; accepts both publishable (`tybrite_pk_*`) and secret (`tybrite_sk_*`) API keys.
+        **Limited publishable keys.** Only lookbooks inside the key's part of the catalogue are returned.
       security:
         - BearerAuth: []
       parameters:
@@ -31719,7 +31801,9 @@ paths:
       tags:
         - CMS
       summary: Get lookbook details by slug
-      description: 'Blog posts and lookbooks belong to the store''s plan: when the plan does not include them this returns `403` `feature_not_available`. The content is kept, and is served again as it was when the plan includes it. Retrieve a single published lookbook by its URL slug, including its images and the products featured in each. Read-only; accepts both publishable (`tybrite_pk_*`) and secret (`tybrite_sk_*`) API keys. Returns 404 if no published lookbook matches the slug.'
+      description: |-
+        Blog posts and lookbooks belong to the store's plan: when the plan does not include them this returns `403` `feature_not_available`. The content is kept, and is served again as it was when the plan includes it. Retrieve a single published lookbook by its URL slug, including its images and the products featured in each. Read-only; accepts both publishable (`tybrite_pk_*`) and secret (`tybrite_sk_*`) API keys. Returns 404 if no published lookbook matches the slug.
+        **Limited publishable keys.** A lookbook outside the key's part of the catalogue answers `404`.
       security:
         - BearerAuth: []
       parameters:
@@ -31981,6 +32065,9 @@ paths:
 
         A form that is a draft, archived, or does not exist, and a form on a store whose plan does not
         include lead forms, answer `404`.
+
+        **Limited publishable keys.** Available unchanged, except that a form the merchant excluded for the
+        key answers `404`.
       security:
         - BearerAuth: []
       parameters:
@@ -32094,6 +32181,9 @@ paths:
 
         **Rate limits:** per address and store. A secret key is called from the merchant's server and
         should send the shopper's address in `X-Forwarded-Shopper-Ip`.
+
+        **Limited publishable keys.** Available unchanged, except that a form the merchant excluded for the
+        key answers `404`.
       security:
         - BearerAuth: []
       parameters:
@@ -32211,6 +32301,9 @@ paths:
 
         **Idempotency:** a request that repeats an `Idempotency-Key` with the same body returns the
         original result without recording a second submission; the same key with a different body answers `409`.
+
+        **Limited publishable keys.** Available unchanged, except that a form the merchant excluded for the
+        key answers `404`.
       security:
         - BearerAuth: []
       parameters:
@@ -36075,6 +36168,9 @@ paths:
         `shipping_rate_id` and `shipping_rate_source`.
 
         This is a **read-only operation** (safe for publishable keys).
+
+        **Limited publishable keys.** When `items` names a variant outside the key's part of the catalogue,
+        the request answers `403` with `out_of_scope` and nothing is priced.
       security:
         - BearerAuth: []
       parameters:
@@ -46558,13 +46654,18 @@ components:
         **Limited publishable keys:**
         A publishable key can be limited to the products that carry any of a small number of tags (for example `starter:jewellery`),
         created from the store's Developers page, on the Storefront keys tab. A product is inside the slice when it carries at least one of the key's tags. The limit applies to the key, never to the shopper: shopper sign-up and sign-in stay store-wide.
-        - Reads return only the slice: products (with their facets, filters, search, brands and specifications), categories and
-          subcategories that hold in-slice products, collections, promotions, posts and lookbooks that carry one of the tags, reviews of
-          in-slice products, prices, discovery lists and the store information summary, with every count computed on the slice.
-          A product outside the slice answers `404`, as if it did not exist.
-        - A write that names a product or variant outside the slice (adding to the cart or wishlist, reserving stock, an order line,
-          a review, a promotion calculation, a storefront event) answers `403` with the error code `out_of_scope`, and nothing is
-          written or reserved. An order is refused as a whole.
+        - Reads return only the slice: products (with their facets, filters, search including semantic search, brands and specifications),
+          categories and subcategories that hold in-slice products, prices, discovery lists, reviews of in-slice products and the store
+          information summary, with every count computed on the slice. Collections, promotions, lookbooks, posts, campaigns and Subscribe & Save
+          offers are included when they carry one of the key's tags, when they are built from products in the slice, or when the merchant
+          included them for the key, and are left out when the merchant excluded them. A product outside the slice answers `404`, as if it
+          did not exist.
+        - A write or a quote that names a product or variant outside the slice (adding to the cart or wishlist, reserving stock, an order
+          line, a review, a promotion calculation, a shipping quote, a tax preview, a Subscribe & Save quote, a storefront event) answers
+          `403` with the error code `out_of_scope`, and nothing is written, reserved or priced. An order is refused as a whole.
+        - Merging a guest cart into a customer cart leaves out the lines outside the slice; the count is returned in the
+          `X-Merge-Skipped-Out-Of-Scope` response header. Cart responses contain only the key's own lines.
+        - Gift card balance checks and lead forms are available unchanged; a lead form the merchant excluded for the key answers `404`.
         - A route that carries no slice behaviour is not available to the key: it answers `403` with `endpoint_not_allowed`.
         - Orders placed through such a key record its tags on the order's attribution as `key_scopes` (a list); a key limited to one tag also records it as `key_scope`.
         - Secret keys and connected-app keys cannot be limited.
@@ -57303,7 +57404,7 @@ components:
               code: subscription_expired
               message: This store's subscription is not active
     CustomerForbiddenError:
-      description: Insufficient permissions for this key. A GC Connect key that was not granted the operation's scope (for example `agent:read` or `orders:write`) receives `insufficient_scope`, and the message names the scope. A request that needs a secret key (a publishable key on a write, whatever scopes it holds), or a marketplace operator key calling a single-store operation, receives `forbidden`. A store whose plan does not include the feature the route belongs to receives `feature_not_available`, whatever the key. A publishable key limited to the products that carry any of its tags receives `out_of_scope` for a product, variant, promotion or review outside its slice, and `endpoint_not_allowed` on a route that has no slice behaviour. A request that identifies a customer (`x-auth-token`, `x-external-auth` or `x-idp-token`) whose account has been closed receives `account_closed`.
+      description: Insufficient permissions for this key. A GC Connect key that was not granted the operation's scope (for example `agent:read` or `orders:write`) receives `insufficient_scope`, and the message names the scope. A request that needs a secret key (a publishable key on a write, whatever scopes it holds), or a marketplace operator key calling a single-store operation, receives `forbidden`. A store whose plan does not include the feature the route belongs to receives `feature_not_available`, whatever the key. A publishable key limited to the products that carry any of its tags receives `out_of_scope` for a product, variant, promotion, review or quote line outside its slice, and `endpoint_not_allowed` on a route that has no slice behaviour. A request that identifies a customer (`x-auth-token`, `x-external-auth` or `x-idp-token`) whose account has been closed receives `account_closed`.
       headers:
         Tybrite-Environment:
           $ref: '#/components/headers/TybriteEnvironment'
@@ -57343,7 +57444,7 @@ components:
                   code: account_closed
                   message: This customer account has been closed.
     ScopeForbiddenError:
-      description: Insufficient permissions for this key. A GC Connect key that was not granted the operation's scope (for example `agent:read` or `orders:write`) receives `insufficient_scope`, and the message names the scope. A request that needs a secret key (a publishable key on a write, whatever scopes it holds), or a marketplace operator key calling a single-store operation, receives `forbidden`. A store whose plan does not include the feature the route belongs to receives `feature_not_available`, whatever the key. A publishable key limited to the products that carry any of its tags receives `out_of_scope` for a product, variant, promotion or review outside its slice, and `endpoint_not_allowed` on a route that has no slice behaviour.
+      description: Insufficient permissions for this key. A GC Connect key that was not granted the operation's scope (for example `agent:read` or `orders:write`) receives `insufficient_scope`, and the message names the scope. A request that needs a secret key (a publishable key on a write, whatever scopes it holds), or a marketplace operator key calling a single-store operation, receives `forbidden`. A store whose plan does not include the feature the route belongs to receives `feature_not_available`, whatever the key. A publishable key limited to the products that carry any of its tags receives `out_of_scope` for a product, variant, promotion, review or quote line outside its slice, and `endpoint_not_allowed` on a route that has no slice behaviour.
       headers:
         Tybrite-Environment:
           $ref: '#/components/headers/TybriteEnvironment'
@@ -57643,6 +57744,15 @@ components:
       schema:
         type: string
       example: '1762300000'
+    MergeSkippedOutOfScope:
+      description: |
+        The number of guest cart lines that were not merged because their product is outside the part of the
+        catalogue the publishable key is limited to. Those lines stay on the guest cart. Present only when the
+        count is greater than zero.
+      schema:
+        type: integer
+        minimum: 1
+      example: 2
   parameters:
     MarketplaceShopperToken:
       name: x-auth-token

@@ -315,4 +315,21 @@ A key issued for a single custom extension is limited to an approved list of end
 
 A publishable key can be limited to the products that carry one tag, such as `gifts`, so that a second storefront on the same store shows only that range while sharing the store's stock, orders and customers. A merchant creates one in GC Admin under Settings, API keys.
 
-A limited key returns only the slice on every read: products, facets and search, store information, collections, promotions, posts, lookbooks, reviews, recommendations, prices and discovery lists, with counts computed on the slice. A product outside the slice answers `404`. A write that names a product, variant, promotion or review outside the slice (cart, wishlist, stock reservation, an order line, a review, a promotion calculation, a storefront event) returns `403` with the code `out_of_scope`, and nothing is written or reserved. A route that has no slice behaviour returns `403` with the code `endpoint_not_allowed`. Responses are cached per limit, so a limited key never receives a response cached for the whole store. Shopper sign-up and sign-in stay store-wide. Secret keys and GC Connect keys cannot be limited.
+A limited key reaches the routes below and no others. A product is inside the slice when it carries at least one of the key's tags. A collection, promotion, lookbook, post, campaign or Subscribe & Save offer is inside when it carries one of the tags, when it is built from products in the slice, or when the merchant included it for the key; an item the merchant excluded for the key is outside.
+
+| Route | Behaviour | What the key receives |
+| --- | --- | --- |
+| Products, facets, brands, specifications, categories, subcategories, prices, discovery lists, reviews | Filtered | Only what belongs to products in the slice, with counts computed on the slice. A product outside the slice answers `404` |
+| Collections, promotions, lookbooks, posts | Filtered | Only items inside the slice. An item outside it answers `404` |
+| Campaigns (`GET /v1/campaigns`, `GET /v1/campaigns/{id}`) | Filtered | Only campaigns the merchant included for the key |
+| Subscribe & Save offers (`GET /v1/subscribe-save/offers`) | Filtered | Only offers inside the slice |
+| Search (`GET /v1/search`, `POST /v1/search`, autocomplete) and store information | Filtered | Results and counts restricted to the slice |
+| Recommendations (`POST /v1/recommendations`) | Filtered | Results restricted to the slice. The route requires a secret key, which cannot be limited |
+| Cart and wishlist reads, cart add and update responses | Filtered | Only the key's own lines |
+| Cart and wishlist writes, stock reservation, orders, reviews, storefront events | Checked | A product or variant outside the slice returns `403` with the code `out_of_scope`, and nothing is written or reserved |
+| Shipping quote (`POST /v1/shipping/calculate`), tax preview (`POST /v1/tax/preview`), Subscribe & Save quote (`POST /v1/subscribe-save/quote`), promotion calculation | Checked | A product, variant, offer or promotion outside the slice returns `403` with the code `out_of_scope`, and nothing is priced |
+| Guest cart merge (`POST /v1/cart/merge`) | Checked | Guest lines outside the slice are not merged and stay on the guest cart. The number left out is returned in the `X-Merge-Skipped-Out-Of-Scope` response header |
+| Gift card balance check (`GET /v1/gift-cards/check`), lead forms, store profile and policies, newsletter sign-up, shopper sign-up and sign-in | Open | Available as for any publishable key. A lead form the merchant excluded for the key answers `404` |
+| Every other route | Refused | `403` with the code `endpoint_not_allowed` |
+
+Responses are cached per limit, so a limited key never receives a response cached for the whole store. Shopper sign-up and sign-in stay store-wide. Secret keys and GC Connect keys cannot be limited.
