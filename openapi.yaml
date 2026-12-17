@@ -1180,7 +1180,7 @@ paths:
         - Third-party tools discovering available features
           
         **Performance:**
-        - Cached for 5 minutes (300 seconds)
+        - Publishable key responses can be cached for up to five minutes. Secret key responses use `Cache-Control: no-store`.
         - Parallel data fetching for all sections
         - Optional section filtering to reduce payload size
         - Typical response time: 50-150ms (cached: 10-20ms)
@@ -1234,7 +1234,7 @@ paths:
               
             **Default:** `true` (use cache if available)
               
-            **Cache Duration:** 5 minutes (300 seconds)
+            **Cache duration:** Up to five minutes for publishable keys. Secret key requests always bypass the response cache.
               
             With `cache=false` the response is built from the store's current data, including the
             `features` flags and their `feature_status`, `X-Cache` is `MISS`, and the response carries
@@ -37089,6 +37089,16 @@ paths:
                 error:
                   code: invalid_client
                   message: Invalid client credentials
+        '403':
+          description: The account no longer has the role required to complete sign-in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: access_denied
+                  message: The account no longer holds that role
         '429':
           $ref: '#/components/responses/RateLimitError'
         '500':
@@ -47145,6 +47155,15 @@ components:
               type: string
               format: uuid
               description: Unique store identifier
+            agency_id:
+              type:
+                - string
+                - 'null'
+              format: uuid
+              description: |
+                The agency that serves this store, or null if the store has none.
+                Returned only with the store's secret key or a connected app with store read access.
+                Publishable keys and marketplace lookups omit this field.
             name:
               type: string
               description: Store display name
