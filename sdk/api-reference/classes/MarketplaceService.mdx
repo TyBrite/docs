@@ -153,6 +153,10 @@ You can also apply discounts. Pass an optional `discounts` array to apply a **me
 
 **The wallet.** A signed-in shopper can spend their marketplace wallet: `wallet_amount` spends up to that amount, and `use_wallet: true` spends as much as the checkout allows. The balance is held while payment is pending and returned if the payment fails or is abandoned. The charge never falls below the payment provider's minimum for the currency, so a wallet does not pay for a whole basket on its own. The response reports `wallet_applied`, and `total_amount` is the amount charged after it. Each merchant is still paid their full net, because the marketplace operator funds the wallet. Sending either wallet field without a shopper credential answers `401`.
 
+**Who sells to the shopper.** The marketplace decides whether it sells to shoppers itself or each merchant does, and `seller_of_record` reports which: `operator` (the marketplace) or `seller` (each merchant). Either way the shopper makes one payment to the marketplace for the whole basket, so the card statement shows the marketplace, and the marketplace pays each merchant after fulfilment. When each merchant sells, that merchant's order and receipt read "Sold by" the merchant, and refunds and tax follow the marketplace's settings. Item prices are the same in both cases.
+
+**Tax.** The marketplace also decides who charges tax, and `tax_collector` reports which. When the marketplace collects it (`operator`), every merchant's items and delivery are taxed through the marketplace's automatic tax calculation for the shopper's address when it has one, otherwise at the marketplace's own flat rate. When each merchant collects it (`seller`), each merchant's part is taxed at that merchant's own store tax settings and that merchant's order carries its own tax. Tax is worked out on the price the shopper pays for each item. Tax added on top of prices is in `tax_total` and included in `total_amount`; tax already included in prices is not added again. Tax that cannot be worked out at that moment never refuses the sale: the marketplace's flat rate applies when it collects, and a merchant's part is charged no tax when that merchant collects.
+
 ```typescript
 const shopperSession = session.access_token; // from client.authentication.login(...)
 
@@ -251,10 +255,13 @@ const { error } = await stripe.confirmPayment({
   "group_number": "MKT-100042",
   "payment_intent_id": "pi_3Pxxxxxxxxxxxx",
   "client_secret": "pi_3Pxxxxxxxxxxxx_secret_yyyyyyyy",
+  "seller_of_record": "operator",
   "currency": "USD",
   "subtotal": 245,
   "total_amount": 235.99,
   "shipping_total": 5.99,
+  "tax_total": 0,
+  "tax_collector": "operator",
   "wallet_applied": 0,
   "discount_total": 15,
   "operator_funded_discount": 5,
@@ -299,7 +306,7 @@ const { error } = await stripe.confirmPayment({
 }
 ```
 
-`total_amount` is the amount charged: the basket after every discount, plus shipping, less `wallet_applied`. In `merchant_breakdown`, `gross_amount` is a merchant's portion before discount and `merchant_gross` after the merchant's own discount. `shipping_charged` is the shopper's shipping for that merchant's items; `shipping_amount` is the part the merchant receives and `shipping_retained` the part the marketplace keeps when it ships the items itself (`fulfillment_mode: "operator"`). `shipping_commission` is commission on the merchant's shipping, when the marketplace charges it. `net_amount` is what the merchant receives: `merchant_gross` plus `shipping_amount`, less `commission_amount`, which includes any `shipping_commission`.
+`total_amount` is the amount charged: the basket after every discount, plus shipping, plus `tax_total`, less `wallet_applied`. In `merchant_breakdown`, `gross_amount` is a merchant's portion before discount and `merchant_gross` after the merchant's own discount. `shipping_charged` is the shopper's shipping for that merchant's items; `shipping_amount` is the part the merchant receives and `shipping_retained` the part the marketplace keeps when it ships the items itself (`fulfillment_mode: "operator"`). `shipping_commission` is commission on the merchant's shipping, when the marketplace charges it. `net_amount` is what the merchant receives: `merchant_gross` plus `shipping_amount`, less `commission_amount`, which includes any `shipping_commission`.
 
 When a merchant prices in a currency other than the marketplace's, its entry in `merchant_breakdown` also carries `seller_currency` (ISO 4217, upper case), `currency_rate` (the rate used to convert the merchant's prices into the cart currency), and the seller-currency counterparts `gross_seller_amount`, `merchant_gross_seller` and `gift_card_amount_seller`. `gift_card_amount` is the gift card value applied to that merchant's share, in the cart currency. `shipping_description` is the label of the shipping applied, for example `Flat rate`, and `shipping_rate` holds the carrier option chosen (`null` unless `shipping_pricing` is `carrier_rate`). `shipping_pricing` is one of `seller_rate`, `operator_rate` (the marketplace operator's own rates), `carrier_rate`, a flat rate, or free shipping under the marketplace's threshold.
 
@@ -353,6 +360,8 @@ The same fields as `marketplaceCheckout`. `customer_email` is not required, and 
   "subtotal": 124,
   "discount_total": 0,
   "shipping_total": 5.99,
+  "tax_total": 0,
+  "tax_collector": "operator",
   "total_amount": 129.99,
   "operator_funded_discount": 0,
   "offers": [],
@@ -363,6 +372,7 @@ The same fields as `marketplaceCheckout`. `customer_email` is not required, and 
       "discounts": [],
       "gift_card_amount": 0,
       "merchandise_total": 80,
+      "tax": { "amount": 0, "included_in_prices": false },
       "shipping": {
         "amount": 0,
         "pricing": "free",
@@ -380,6 +390,7 @@ The same fields as `marketplaceCheckout`. `customer_email` is not required, and 
       "discounts": [],
       "gift_card_amount": 0,
       "merchandise_total": 44,
+      "tax": { "amount": 0, "included_in_prices": false },
       "shipping": {
         "amount": 5.99,
         "pricing": "seller_rate",
@@ -395,7 +406,7 @@ The same fields as `marketplaceCheckout`. `customer_email` is not required, and 
 }
 ```
 
-`total_amount` is what the checkout will charge before any wallet balance. Each seller entry reads in order: `merchandise_subtotal` (items before any discount), `discounts` (what came off, as `{ promotion_id, name, amount, funded_by }` with `funded_by` of `seller` or `marketplace`), `gift_card_amount` (applied as payment, not listed as a discount) and `merchandise_total` (items after discounts). `shipping.pricing` names what priced the line: `seller_rate` (the merchant's own delivery rate), `carrier_rate` (a chosen carrier option), `flat` (the marketplace's flat rate) or `free`. `shipping.fulfilled_by` is `seller` or `marketplace`.
+`total_amount` is what the checkout will charge before any wallet balance: merchandise after discounts, plus shipping, plus `tax_total`. `tax_collector` names who charges the tax, as on the checkout. Each seller entry reads in order: `merchandise_subtotal` (items before any discount), `discounts` (what came off, as `{ promotion_id, name, amount, funded_by }` with `funded_by` of `seller` or `marketplace`), `gift_card_amount` (applied as payment, not listed as a discount) and `merchandise_total` (items after discounts), then `tax` (`amount`, and `included_in_prices`: true when the tax is already part of the prices shown). `shipping.pricing` names what priced the line: `seller_rate` (the merchant's own delivery rate), `carrier_rate` (a chosen carrier option), `flat` (the marketplace's flat rate) or `free`. `shipping.fulfilled_by` is `seller` or `marketplace`.
 
 **Responses**
 

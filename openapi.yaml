@@ -9487,6 +9487,24 @@ paths:
         amounts. Once payment succeeds, the order finalizes automatically — no further
         call is required.
 
+        **Who sells to the shopper.** The marketplace decides whether it sells to shoppers or each
+        merchant does, and `seller_of_record` reports which. Either way the shopper makes one payment
+        to the marketplace for the whole basket, so the card statement shows the marketplace, and the
+        marketplace pays each merchant after fulfilment. When each merchant sells, the order and
+        receipt read "Sold by" that merchant, and refunds and tax follow the marketplace's settings.
+        Item prices are the same in both cases.
+
+        **Tax.** The marketplace also decides who charges tax, and `tax_collector` reports which.
+        When the marketplace collects it, every merchant's items and delivery are taxed through the
+        marketplace's automatic tax calculation for the shopper's address when it has one, otherwise at
+        the marketplace's own flat rate. When each merchant collects it, each merchant's part is taxed at that
+        merchant's own store tax settings and each merchant's order carries its own tax. Tax added on
+        top of prices is in `tax_total` and in `total_amount`; tax already included in prices is not
+        added again. The same tax is shown before payment on `POST /v1/cart/checkout/quote`, per
+        merchant in `sellers[].tax`. Tax that cannot be worked out at that moment never refuses the
+        sale: the marketplace's flat rate applies when it collects, and a merchant's part is charged
+        no tax when that merchant collects.
+
         **Which key sees what.** A publishable operator key (a storefront's browser) and a secret
         operator key (the operator's server) can both check out. The operator's terms in
         `merchant_breakdown` (`commission_amount`, `net_amount`, `commission_rule_id`,
@@ -9806,6 +9824,7 @@ paths:
                 group_number: MKT-100042
                 payment_intent_id: pi_3Pxxxxxxxxxxxx
                 client_secret: pi_3Pxxxxxxxxxxxx_secret_yyyyyyyy
+                seller_of_record: operator
                 currency: USD
                 subtotal: 245
                 total_amount: 235.99
@@ -9856,6 +9875,7 @@ paths:
                 group_number: MKT-100042
                 payment_intent_id: pi_3Pxxxxxxxxxxxx
                 client_secret: pi_3Pxxxxxxxxxxxx_secret_yyyyyyyy
+                seller_of_record: operator
                 currency: USD
                 subtotal: 245
                 total_amount: 235.99
@@ -50028,6 +50048,13 @@ components:
         client_secret:
           type: string
           description: Secret used by the storefront payment form to complete the charge.
+        seller_of_record:
+          type: string
+          enum:
+            - operator
+            - seller
+          description: 'Who the shopper buys from. `operator`: the marketplace. `seller`: each merchant, shown as "Sold by" on the order and receipt, with refunds and tax following the marketplace''s settings. The shopper makes one payment to the marketplace either way, so the card statement shows the marketplace, and the marketplace pays each merchant after fulfilment. Item prices are the same in both modes.'
+          example: operator
         currency:
           type: string
           example: USD
@@ -50036,12 +50063,23 @@ components:
           example: 245
         total_amount:
           type: number
-          description: The amount charged — the basket after every discount, plus shipping, less `wallet_applied`.
+          description: The amount charged — the basket after every discount, plus shipping, plus `tax_total`, less `wallet_applied`.
           example: 245
         shipping_total:
           type: number
           description: Shipping across every merchant, included in `total_amount`.
           example: 15
+        tax_total:
+          type: number
+          description: Tax added on top of prices across every merchant, included in `total_amount`.
+          example: 0
+        tax_collector:
+          type: string
+          enum:
+            - operator
+            - seller
+          description: 'Who charges the tax. `operator`: the marketplace, through its automatic tax calculation for the shopper''s address when it has one, otherwise at its own flat rate. `seller`: each merchant, at its own store tax settings; each merchant''s order then carries its own tax. Tax is worked out on the price the shopper pays for each item.'
+          example: operator
         shipping_breakdown:
           type: array
           description: One shipping line per merchant.
@@ -50151,9 +50189,20 @@ components:
           type: number
           description: Shipping across every merchant.
           example: 15
+        tax_total:
+          type: number
+          description: Tax added on top of prices across every merchant, included in `total_amount`. Tax already included in prices is not added again and appears per merchant in `sellers[].tax`.
+          example: 0
+        tax_collector:
+          type: string
+          enum:
+            - operator
+            - seller
+          description: 'Who charges the tax. `operator`: the marketplace, through its automatic tax calculation for the shopper''s address when it has one, otherwise at its own flat rate, for every merchant. `seller`: each merchant, at its own store tax settings. Tax is worked out on the price the shopper pays for each item.'
+          example: operator
         total_amount:
           type: number
-          description: 'What the checkout will charge before any wallet balance: merchandise after discounts plus shipping.'
+          description: 'What the checkout will charge before any wallet balance: merchandise after discounts plus shipping plus `tax_total`.'
           example: 145
         sellers:
           type: array
@@ -50204,6 +50253,18 @@ components:
                 example: 80
               shipping:
                 $ref: '#/components/schemas/MarketplaceShippingLine'
+              tax:
+                type: object
+                description: The tax on this merchant's items and delivery.
+                properties:
+                  amount:
+                    type: number
+                    description: The tax amount. Zero when no tax applies.
+                    example: 0
+                  included_in_prices:
+                    type: boolean
+                    description: True when the tax is already part of the prices shown (it is not added to the total); false when it is added on top.
+                    example: false
     Recommendation:
       type: object
       properties:
