@@ -49930,7 +49930,7 @@ components:
           format: uuid
         gross_amount:
           type: number
-          description: Total of this merchant's items before any discount is applied.
+          description: Total of this merchant's items before any discount, at the prices the shopper pays (including any `marketplace_uplift`).
           example: 130
         discount_amount:
           type: number
@@ -49938,7 +49938,7 @@ components:
           example: 10
         merchant_gross:
           type: number
-          description: Total of this merchant's items after their own discount — the base commission is charged on.
+          description: Total of this merchant's items after their own discount, at the prices the shopper pays. Commission is charged on this amount less `marketplace_uplift`.
           example: 120
         operator_funded_discount:
           type: number
@@ -49983,8 +49983,20 @@ components:
           example: 12
         net_amount:
           type: number
-          description: 'Amount this merchant receives: `merchant_gross` plus `shipping_amount`, less `commission_amount`. Secret operator key only.'
+          description: 'Amount this merchant receives: `merchant_gross` less `marketplace_uplift`, plus `shipping_amount`, less `commission_amount`, plus any tax the merchant collects on top of its prices. Secret operator key only.'
           example: 114
+        marketplace_uplift:
+          type: number
+          description: The marketplace's own markup inside this merchant's item prices, set by the marketplace's pricing rules. The marketplace keeps it; it is not part of what the merchant receives and is never shown to the shopper as a separate charge. Zero when no pricing rule applies. Secret operator key only.
+          example: 0
+        tax_amount:
+          type: number
+          description: Tax on this merchant's items and delivery. Zero when no tax applies.
+          example: 0
+        tax_included:
+          type: boolean
+          description: True when `tax_amount` is already part of the prices (it is not added to the total); false when it is added on top.
+          example: false
         commission_rule_id:
           type:
             - string
@@ -50001,11 +50013,11 @@ components:
           example: 1.27
         gross_seller_amount:
           type: number
-          description: '`gross_amount` in the seller''s currency.'
+          description: This merchant's items before any discount at its own prices (without `marketplace_uplift`), in the seller's currency.
           example: 120
         merchant_gross_seller:
           type: number
-          description: '`merchant_gross` in the seller''s currency.'
+          description: This merchant's items after its own discount at its own prices (without `marketplace_uplift`), in the seller's currency.
           example: 114
         shipping_description:
           type:

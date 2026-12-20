@@ -298,6 +298,9 @@ const { error } = await stripe.confirmPayment({
       "shipping_retained": 0,
       "shipping_commission": 0,
       "shipping_pricing": "seller_rate",
+      "tax_amount": 0,
+      "tax_included": false,
+      "marketplace_uplift": 0,
       "commission_amount": 23.5,
       "net_amount": 217.49,
       "commission_rule_id": "7e6d5c4b-1234-5678-9abc-def012345678"
@@ -306,9 +309,9 @@ const { error } = await stripe.confirmPayment({
 }
 ```
 
-`total_amount` is the amount charged: the basket after every discount, plus shipping, plus `tax_total`, less `wallet_applied`. In `merchant_breakdown`, `gross_amount` is a merchant's portion before discount and `merchant_gross` after the merchant's own discount. `shipping_charged` is the shopper's shipping for that merchant's items; `shipping_amount` is the part the merchant receives and `shipping_retained` the part the marketplace keeps when it ships the items itself (`fulfillment_mode: "operator"`). `shipping_commission` is commission on the merchant's shipping, when the marketplace charges it. `net_amount` is what the merchant receives: `merchant_gross` plus `shipping_amount`, less `commission_amount`, which includes any `shipping_commission`.
+`total_amount` is the amount charged: the basket after every discount, plus shipping, plus `tax_total`, less `wallet_applied`. In `merchant_breakdown`, `gross_amount` is a merchant's portion before discount and `merchant_gross` after the merchant's own discount, both at the prices the shopper pays. `marketplace_uplift` is the marketplace's own markup inside those prices, set by its pricing rules: the marketplace keeps it, and commission is charged on `merchant_gross` less `marketplace_uplift`. `tax_amount` is the tax on that merchant's part and `tax_included` whether it is already inside the prices. `shipping_charged` is the shopper's shipping for that merchant's items; `shipping_amount` is the part the merchant receives and `shipping_retained` the part the marketplace keeps when it ships the items itself (`fulfillment_mode: "operator"`). `shipping_commission` is commission on the merchant's shipping, when the marketplace charges it. `net_amount` is what the merchant receives: `merchant_gross` less `marketplace_uplift`, plus `shipping_amount`, less `commission_amount` (which includes any `shipping_commission`), plus any tax the merchant collects on top of its prices.
 
-When a merchant prices in a currency other than the marketplace's, its entry in `merchant_breakdown` also carries `seller_currency` (ISO 4217, upper case), `currency_rate` (the rate used to convert the merchant's prices into the cart currency), and the seller-currency counterparts `gross_seller_amount`, `merchant_gross_seller` and `gift_card_amount_seller`. `gift_card_amount` is the gift card value applied to that merchant's share, in the cart currency. `shipping_description` is the label of the shipping applied, for example `Flat rate`, and `shipping_rate` holds the carrier option chosen (`null` unless `shipping_pricing` is `carrier_rate`). `shipping_pricing` is one of `seller_rate`, `operator_rate` (the marketplace operator's own rates), `carrier_rate`, a flat rate, or free shipping under the marketplace's threshold.
+When a merchant prices in a currency other than the marketplace's, its entry in `merchant_breakdown` also carries `seller_currency` (ISO 4217, upper case), `currency_rate` (the rate used to convert the merchant's prices into the cart currency), and, in the seller's currency, `gross_seller_amount` and `merchant_gross_seller` (at the merchant's own prices, without `marketplace_uplift`) and `gift_card_amount_seller`. `gift_card_amount` is the gift card value applied to that merchant's share, in the cart currency. `shipping_description` is the label of the shipping applied, for example `Flat rate`, and `shipping_rate` holds the carrier option chosen (`null` unless `shipping_pricing` is `carrier_rate`). `shipping_pricing` is one of `seller_rate`, `operator_rate` (the marketplace operator's own rates), `carrier_rate`, a flat rate, or free shipping under the marketplace's threshold.
 
 **Responses**
 
