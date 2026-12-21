@@ -99,8 +99,40 @@ Under stress the platform aims to return a slower or slightly-stale response rat
 
 ## Asynchronous work
 
-Work that need not block the response runs on durable queues, so a transient failure is retried rather
-than lost.
+Requests whose work is large, or waits on another party, answer `202 Accepted` and finish in the
+background, so the caller's wait stays short and bounded however much work follows. A request small enough
+to finish inline keeps its synchronous answer, and an integration written against that answer is unaffected.
+
+### Accepted requests
+
+The work behind a `202` is recorded durably before the response is sent, so a background run that is
+interrupted is completed from the record rather than lost. A transient failure is retried with back-off; a
+permanent refusal is recorded with its reason and is not retried.
+
+Retries cannot duplicate. Re-sending an accepted request with the same `Idempotency-Key` (or against the
+same event) returns the existing job or event and does not do the work a second time.
+
+The outcome is read from the status endpoint the response names, or from the resource itself. A `202`
+body carries `status: "accepted"` and the identifier to read it by. Monetary amounts are in major units,
+as everywhere in the API.
+
+| Request | Answers `202` when | Outcome is read from |
+|---|---|---|
+| `POST /v1/ingest/products` | The push has more than 12 products. Up to 12 are processed before the response. | `GET /v1/ingest/jobs/{id}`. See [Ingestion](/ingestion). |
+| `POST /v1/webhook_events/{id}/retry` | Always; the deliveries are queued and sent in the background. | The event's delivery log, `GET /v1/webhook_events/{id}`. See [Webhooks](/webhooks). |
+| `POST /v1/sandbox/reset` and `DELETE /v1/sandbox/data` | Stock holds are still being released. Otherwise `204`. | The reset has already applied; the holds clear within seconds. See [Sandbox](/sandbox). |
+| `POST /v1/orders` | The deployment has deferred order writes enabled and the store's own backlog or order rate is high. Otherwise `201`. | The same `POST /v1/orders` replayed with the same `Idempotency-Key` and body: `200` with the order once it exists, `202` while it is waiting. |
+
+The webhook endpoint test and the other requests whose next step needs the answer stay synchronous.
+
+### Marketplace payments
+
+On a marketplace, each seller's order is created after payment is confirmed, from a queue that serves
+marketplaces fairly: each marketplace is limited to a share of the queue at a time, so one marketplace's
+surge does not hold back another's sellers. The payment confirmation answers immediately, and creation is
+retried until it completes. See [Marketplaces at Scale](/how-gc-works/marketplace-scale).
+
+### Other background work
 
 <Columns cols={2}>
   <Card title="Outbound webhooks" icon="arrows-rotate">

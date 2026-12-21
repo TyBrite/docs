@@ -29,14 +29,14 @@ sold-out behaviour can be exercised.
 
 Wipe **all** of your store's sandbox test data immediately — orders, customers, carts, wishlists,
 returns, store credits, reviews, messages, analytics events, webhook events, and more — instead of
-waiting for the automatic 30-day cleanup. Returns `204 No Content`.
+waiting for the automatic 30-day cleanup. Returns `204 No Content` when the reset is complete, or `202 Accepted` with `{ status: 'accepted', holds_remaining }` when many products had holds on their stock and the last of those holds are still being released. `holds_remaining` counts the products whose holds are still being cleared; they clear within seconds, and a hold that is not cleared expires on its own within 30 seconds.
 
 ```typescript
 await client.sandbox.resetSandbox();
 // returns 204 No Content (your sandbox is now empty)
 ```
 
-`deleteSandboxData` (mapped to `DELETE /v1/sandbox/data`) is an exact alias if you prefer a DELETE:
+`deleteSandboxData` (mapped to `DELETE /v1/sandbox/data`) is an exact alias if you prefer a DELETE, with the same `204` and `202` results:
 
 ```typescript
 await client.sandbox.deleteSandboxData();

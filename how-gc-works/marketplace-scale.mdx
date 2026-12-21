@@ -50,9 +50,9 @@ latency.
     A marketplace can run on its own stack — its own database, cache, compute and object storage —
     and at the volumes this page describes it does. Nothing is then shared with another operator, so
     one marketplace's peak is invisible to every other marketplace, and hardware is provisioned for
-    the operator's expected traffic rather than drawn from a shared tier. A marketplace sharing a
-    deployment with others is isolated from them by the same store boundary that separates any two
-    stores; what it does not get is a capacity ceiling of its own.
+    the operator's expected traffic rather than drawn from a shared tier. An agency's
+    marketplace runs on a shared deployment and is isolated from the other tenants on it by the same
+    store boundary that separates any two stores; what it does not get is a capacity ceiling of its own.
   </Card>
   <Card title="Between sellers" icon="users">
     Sellers inside a marketplace share a database, so isolation is enforced by the platform: stock
@@ -152,9 +152,9 @@ These appear in the platform administration area alongside per-seller request ra
 
 ## How a marketplace deployment is provisioned
 
-Edge compute, caching and object storage scale horizontally with no configuration, identically for one
-seller or five thousand. The database is provisioned to the operator and structured for marketplace
-traffic:
+A dedicated marketplace deployment is provisioned to its operator. Edge compute, caching and object
+storage scale horizontally with no configuration, identically for one seller or five thousand, and the
+database is structured for marketplace traffic:
 
 <Columns cols={2}>
   <Card title="Reporting reads run on replicas" icon="chart-line">
@@ -169,16 +169,15 @@ traffic:
     windows with everyone else's, and it remains one database, so marketplace-wide reporting is a
     single query.
   </Card>
-  <Card title="Order writes are queued under load" icon="layer-group">
-    On a marketplace deployment, order creation is deferred once a store's pending-order depth crosses a
-    threshold: a surge from one seller becomes latency for that seller rather than errors for the
-    marketplace. Below the threshold, and on deployments where deferral is off, orders are created
-    synchronously. When a create is deferred it returns `202 Accepted` with the `Idempotency-Key` the
-    order will be created under, instead of the synchronous `201` — a client fetches the order by
-    replaying the create with that key. Deferral is automatic once enabled, and enabled by default for
-    marketplace deployments; other deployments opt in, because returning `202` changes what a storefront
-    must handle and only an integration that polls by idempotency key should receive it. Queue depth is
-    visible to the operator as it happens.
+  <Card title="Seller orders are created from a queue" icon="layer-group">
+    Marketplace checkout, on an operator's marketplace and an agency's alike, holds stock at checkout and
+    creates one order per seller after payment. That creation runs from a queue in which each marketplace
+    is limited to a share at a time, so one marketplace's surge does not hold back another's sellers, and
+    each is retried until it completes. Direct order creation by a seller's own integration can also be
+    deferred under load, answering `202 Accepted` instead of `201`; that is enabled by default on a
+    dedicated marketplace deployment and opt-in elsewhere. The accepted-request contract is described in
+    [Scaling & Reliability](/how-gc-works/scaling-reliability#accepted-requests). Queue depth is visible
+    to the operator as it happens.
   </Card>
   <Card title="A seller can be moved to their own stack" icon="server">
     A seller who outgrows a shared database can be separated onto dedicated infrastructure while the

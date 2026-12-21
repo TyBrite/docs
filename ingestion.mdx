@@ -27,11 +27,53 @@ Ingestion is a **merchant-side write** for keeping a catalog up to date, which i
 
 ### Batch size
 
-A request carries at most **12 products**. A larger batch is rejected with `400` and nothing is
-written, rather than applying part of the batch and leaving the rest to fail item by item.
+A request of up to **12 products** is processed before the response and answers `200` with the result.
+A request of **13 to 1,000 products** is accepted, answers `202` with a `job_id`, and is processed in the
+background; the job endpoint reports progress and the result. A request above **1,000 products** is
+rejected with `400` and nothing is written, rather than applying part of the batch. A dry run takes at
+most 12 products, and one product carries at most 12 variants.
 
-For a large catalog, send a sequence of batches, or configure a [scheduled sync](#scheduled-sync),
-which fetches and imports a whole catalog on a timer and has no such limit.
+For a catalog larger than one request, send a sequence of batches, or configure a
+[scheduled sync](#scheduled-sync), which fetches and imports a whole catalog on a timer.
+
+### Accepted pushes
+
+A push above 12 products answers `202 Accepted`:
+
+```json
+{
+  "status": "accepted",
+  "job_id": "6f1d1b5e-3c1a-4e0a-9d61-2b8f6a1c7e90",
+  "format": "json",
+  "strategy": "upsert_by_sku",
+  "rows_total": 240,
+  "status_url": "/v1/ingest/jobs/6f1d1b5e-3c1a-4e0a-9d61-2b8f6a1c7e90"
+}
+```
+
+`GET /v1/ingest/jobs/{id}` returns the job. It requires a secret key and a signature computed over
+`` `${X-Timestamp}.` ``, because a read has no body. A job of another store, or a job made with a test
+key read with a live key (or the reverse), answers `404`.
+
+| Field | Description |
+| :--- | :--- |
+| `job_id` | The job's identifier. |
+| `status` | `accepted` (queued), `running`, then the final `success` (no failures), `partial` (some rows failed, the rest applied) or `failed` (every row failed). |
+| `format`, `strategy` | The format and strategy of the push. |
+| `created_at`, `started_at`, `completed_at` | Timestamps; `started_at` and `completed_at` are `null` until they occur. |
+| `summary` | The counts in [Summary fields](#summary-fields) plus `rows_processed`, the rows finished so far. |
+| `errors` | The rejected rows, up to 200, in the [per-row error](#per-row-errors) shape. |
+| `errors_truncated` | `true` when more than 200 rows were rejected. |
+| `warnings` | Rows that were written but are not offered for sale yet, each with the reason. Up to 200. |
+
+A job is kept for 30 days after it completes. A store can have up to five accepted pushes in
+progress at once; past it a request answers `429` with the code `too_many_active_jobs` and a
+`Retry-After` header giving the seconds to wait.
+
+Sending the same request again with the same `Idempotency-Key` returns the same `202` and `job_id`, and
+the batch is processed once. Rows that fail validation are reported on the job, as in a synchronous
+response. The accepted-request model is described in
+[Scaling & Reliability](/how-gc-works/scaling-reliability#accepted-requests).
 
 ### Selling on a marketplace
 
@@ -409,7 +451,7 @@ curl "https://api.tybritelabs.com/v1/ingest/sample?format=json"
 
 The sample includes a single-variant product and a multi-variant product, so you can see exactly how `product_group` expresses variants.
 
-**A validation run that writes nothing.** It returns the same `summary` and `errors` a real import would, plus a `normalized_preview` showing how Galactic Core interpreted each row:
+**A validation run that writes nothing.** It accepts as many products as a real import (1,000 by default) and returns the same `summary` and `errors` a real import would, plus a `normalized_preview` showing how Galactic Core interpreted each row:
 
 ```bash
 curl -X POST "https://api.tybritelabs.com/v1/ingest/test" \
@@ -555,13 +597,14 @@ A token added in the dashboard and appended as `?token=…` keeps a feed semi-pr
 
 | Code | Meaning |
 | :--- | :--- |
-| `200` | Batch processed — may be a full or partial success. Inspect `summary` and `errors`. |
-| `400` | Unparseable body, unknown format, or no rows. |
+| `200` | Batch of up to 12 products processed — may be a full or partial success. Inspect `summary` and `errors`. |
+| `202` | Batch of 13 to 1,000 products accepted. Read the outcome from `GET /v1/ingest/jobs/{id}`. |
+| `400` | Unparseable body, unknown format, no rows, or more than 1,000 products. |
 | `401` | Missing/invalid secret key, or a missing/invalid request signature. |
 | `403` | A publishable key was used — ingestion requires a secret key. An operator key is refused here too: ingestion is store-scoped. |
 | `409` | `idempotency_key_reused` (the key was used for a different batch) or `idempotency_in_progress` (the first run with this key is still being processed). |
 | `422` | Every row failed validation; nothing was written. |
-| `429` | Rate limit exceeded. |
+| `429` | Rate limit exceeded, or the store already has the maximum number of accepted pushes in progress (`too_many_active_jobs`). Carries `Retry-After`. |
 | `500` | Internal server error. |
 
 ---

@@ -447,29 +447,33 @@ for (const delivery of webhook_event.deliveries) {
 
 ### `retryWebhookEvent` 🔒
 
-Manually re-delivers the event to all enabled endpoints of the same environment that are subscribed to its event type. Each re-delivery is recorded as a new attempt. A retry reaches a bounded number of endpoints per call; the `offset` option (the position of the first subscribed endpoint to retry) continues from the response's `next_offset`. An event from the other environment than the calling key returns `404`.
+Queues a re-delivery of the event to all enabled endpoints of the same environment that are subscribed to its event type, and answers **`202 Accepted`** at once; the deliveries are sent in the background. Each re-delivery is recorded as a new attempt in the delivery log, where its outcome appears (`getWebhookEvent`). An endpoint whose delivery is already due is not queued a second time, so repeating the call is safe. An event from the other environment than the calling key returns `404`.
 
 ```typescript
 const result = await client.webhooks.retryWebhookEvent({
   id: 'evt_1716199800000_abc123'
 });
 
-console.log(`Retried to ${result.retried} endpoint(s)`);
-for (const r of result.results) {
-  console.log(r.endpoint_id, r.success, r.status_code);
-}
+console.log(`Queued ${result.queued} of ${result.total_endpoints} endpoint(s)`);
 ```
 
 ```json Response
 {
   "event_id": "evt_1781955476025_lp1jafe",
-  "retried": 2,
-  "results": [
-    { "endpoint_id": "2b755d69-7627-40b3-b0b6-4458e23d64bc", "success": true, "status_code": 200 },
-    { "endpoint_id": "58da9a58-6ac3-49ce-9150-0350519141b1", "success": true, "status_code": 200 }
-  ]
+  "status": "accepted",
+  "queued": 2,
+  "total_endpoints": 2,
+  "next_offset": null
 }
 ```
+
+| Field | Description |
+| :--- | :--- |
+| `event_id` | The event whose deliveries were queued. |
+| `status` | `accepted`. |
+| `queued` | The number of endpoints queued. |
+| `total_endpoints` | The number of enabled endpoints subscribed to the event type. |
+| `next_offset` | Always `null`; one call queues every subscribed endpoint. |
 
 ---
 

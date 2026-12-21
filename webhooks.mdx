@@ -535,6 +535,22 @@ const { webhook_events } = await client.webhooks.listWebhookEvents({ limit: 20 }
 await client.webhooks.retryWebhookEvent({ id: 'evt_...' });
 ```
 
+A manual retry answers `202` with the event id and how many endpoints were queued; the deliveries are
+sent in the background, and each is recorded as a new attempt in the event's delivery log:
+
+```json
+{
+  "event_id": "evt_1781955476025_lp1jafe",
+  "status": "accepted",
+  "queued": 2,
+  "total_endpoints": 2
+}
+```
+
+`queued` counts the endpoints queued and `total_endpoints` the enabled endpoints subscribed to the event
+type. An endpoint whose delivery is already due is not queued a second time, so repeating the request is
+safe. The endpoint test sends its delivery synchronously and returns its result in the response.
+
 ---
 
 ## Security checklist

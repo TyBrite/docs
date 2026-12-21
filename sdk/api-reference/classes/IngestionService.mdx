@@ -30,6 +30,8 @@ Push or sync a batch of products into your store.
 | `strategy` | `'upsert_by_sku' \| 'create_only'` | — | `upsert_by_sku` (default) updates existing SKUs; `create_only` skips them. |
 | `dryRun` | `boolean` | — | When `true`, validate and report without writing anything. The report separates new rows (`rows_created`), rows that would update an existing SKU (`rows_updated`, or `rows_skipped` under `create_only`) and rows that would fail. A new row whose `fulfilment_kind` the store does not offer, or its plan does not include, is reported as failed with the sentence the real run would give. The response carries `delivery_types_checked`, which is `false` when the store's delivery types could not be read just now. |
 
+**Batch size.** A batch of up to 12 products is processed before the response and returns the result below. A batch of 13 to 1,000 products is accepted with `202` and processed in the background; the call then returns `IngestAccepted` (`status: 'accepted'`, `job_id`, `format`, `strategy`, `rows_total`, `status_url`), and `getIngestJob` returns the progress and result. A batch above 1,000 products is rejected with `400`. A store can have up to five accepted pushes in progress at once; past it the call is refused with `429` (`too_many_active_jobs`) and a `Retry-After` header. Calling again with the same `Idempotency-Key` returns the same `job_id`. A dry run takes at most 12 products.
+
 **Updates keep the merchant's edits.** When a row's SKU already exists, each field is written only if the API owns it. The store chooses, per field, whether the API or the merchant owns it (Settings, Catalog sync, Field ownership, API push). A field the merchant owns is refreshed until the merchant changes it, then left alone. By default the merchant owns names, descriptions, categories, images, SEO fields and tags, and the API owns price, cost, stock, barcodes and product identifiers. A new product always takes every field the row carries.
 
 **Product fields** (each entry in `products`):
@@ -87,7 +89,7 @@ const result = await client.ingestion.ingestProducts({
       {
         sku: 'MUG-CERAMIC-WHITE',
         name: 'Ceramic Mug',
-        category: 'Kitchenware',
+        category: 'Kitchen & Dining',
         price: 12.0,
         stock: 120,
       },
@@ -97,7 +99,7 @@ const result = await client.ingestion.ingestProducts({
         product_group: 'TEE-CLASSIC',
         name: 'Classic T-Shirt',
         variant_name: 'Small',
-        category: 'Apparel',
+        category: "Men's Clothing",
         price: 24.0,
         stock: 40,
       },
@@ -106,7 +108,7 @@ const result = await client.ingestion.ingestProducts({
         product_group: 'TEE-CLASSIC',
         name: 'Classic T-Shirt',
         variant_name: 'Medium',
-        category: 'Apparel',
+        category: "Men's Clothing",
         price: 24.0,
         stock: 55,
       },
@@ -150,6 +152,7 @@ console.log(result.errors);   // [] when everything imported cleanly
 | `strategy` | The strategy applied (`upsert_by_sku` / `create_only`). |
 | `summary` | Per-batch counts (see below). |
 | `errors` | One entry per rejected row (see below). |
+| `job_id`, `status_url`, `rows_total` | On a `202` response only: the accepted job, the path that returns it, and the number of products in the request. |
 | `warnings` | Rows that were written but are not offered for sale yet, each with the reason: a download without a file, a code without a pool, or a field the store requires that the row left empty. Same shape as `errors`; absent when there are none. |
 
 **`summary` counts:**
@@ -170,6 +173,64 @@ console.log(result.errors);   // [] when everything imported cleanly
 | `sku` | The SKU of the offending row, when available. |
 | `field` | The field that caused the rejection. |
 | `reason` | A human-readable explanation. |
+
+---
+
+## `getIngestJob`
+
+Returns the progress and result of a push that `ingestProducts` accepted with `202`. It requires a secret key and a request signature, computed over `` `${X-Timestamp}.` `` because a read has no body; the SDK signs it. A job of another store, or one made with a test key read with a live key (or the reverse), returns `404`.
+
+**Parameters:**
+
+| Parameter | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `id` | `string` | Yes | The `job_id` of the `202` response. |
+
+```typescript
+const accepted = await client.ingestion.ingestProducts({ requestBody: { products } });
+
+const job = await client.ingestion.getIngestJob({ id: accepted.job_id });
+console.log(job.status);   // 'accepted' | 'running' | 'success' | 'partial' | 'failed'
+console.log(job.summary);  // { rows_total, rows_processed, rows_created, ... }
+```
+
+```json Response
+{
+  "job_id": "6f1d1b5e-3c1a-4e0a-9d61-2b8f6a1c7e90",
+  "status": "running",
+  "format": "json",
+  "strategy": "upsert_by_sku",
+  "created_at": "2026-12-21T10:30:00Z",
+  "started_at": "2026-12-21T10:30:02Z",
+  "completed_at": null,
+  "summary": {
+    "rows_total": 240,
+    "rows_processed": 96,
+    "rows_created": 90,
+    "rows_updated": 4,
+    "rows_skipped": 0,
+    "rows_failed": 2
+  },
+  "errors": [
+    { "row": 17, "sku": "TEE-RED-S", "field": "price", "reason": "price must be a positive number" }
+  ],
+  "errors_truncated": false,
+  "warnings": []
+}
+```
+
+**Response fields:**
+
+| Field | Description |
+| :--- | :--- |
+| `status` | `accepted` (queued, nothing processed yet), `running`, then the final `success` (no failures), `partial` (some rows failed, the rest applied) or `failed` (every row failed). |
+| `created_at`, `started_at`, `completed_at` | Timestamps; `started_at` and `completed_at` are `null` until they occur. |
+| `summary` | The `summary` counts above plus `rows_processed`, the rows finished so far. |
+| `errors` | The rejected rows, up to 200, in the shape above. |
+| `errors_truncated` | `true` when more than 200 rows were rejected. |
+| `warnings` | Rows that were written but are not offered for sale yet, each with the reason. Up to 200. |
+
+A job is kept for 30 days after it completes.
 
 ---
 
@@ -196,7 +257,7 @@ console.log(sample.products); // model rows you can adapt to your own catalog
       "sku": "SAMPLE-LAMP-01",
       "name": "Aurora LED Desk Lamp",
       "description": "Dimmable desk lamp with USB-C.",
-      "category": "Home",
+      "category": "Lighting",
       "brand": "Lumio",
       "price": 36.9,
       "cost_price": 17.2,
@@ -210,7 +271,7 @@ console.log(sample.products); // model rows you can adapt to your own catalog
       "product_group": "SAMPLE-TEE",
       "name": "Classic Cotton Tee",
       "variant_name": "Black / S",
-      "category": "Apparel",
+      "category": "Men's Clothing",
       "brand": "Northwind",
       "price": 22,
       "cost_price": 8.4,
@@ -229,7 +290,7 @@ console.log(sample.products); // model rows you can adapt to your own catalog
 
 ## `testIngest`
 
-Parses and validates a feed **without writing anything** to your store, returning the same `summary` and `errors` a real import would — plus a `normalized_preview` showing how Galactic Core interpreted each row. **No API key required**, so you can perfect your feed format before integrating. Rate-limited to 60 requests/hour per IP.
+Parses and validates a feed **without writing anything** to your store, returning the same `summary` and `errors` a real import would — plus a `normalized_preview` showing how Galactic Core interpreted each row. **No API key required**, so you can perfect your feed format before integrating. It accepts as many products as a real import (1,000 by default); a larger feed is rejected with `400`. Rate-limited to 60 requests/hour per IP.
 
 **Parameters:**
 
@@ -241,7 +302,7 @@ Parses and validates a feed **without writing anything** to your store, returnin
 const check = await client.ingestion.testIngest({
   requestBody: {
     products: [
-      { sku: 'MUG-CERAMIC-WHITE', name: 'Ceramic Mug', category: 'Kitchenware', price: 12.0, stock: 120 },
+      { sku: 'MUG-CERAMIC-WHITE', name: 'Ceramic Mug', category: 'Kitchen & Dining', price: 12.0, stock: 120 },
     ],
   },
 });
@@ -270,7 +331,7 @@ console.log(check.errors);              // rows that would be rejected
       "product_group": null,
       "name": "Ceramic Mug",
       "description": null,
-      "category": "Kitchenware",
+      "category": "Kitchen & Dining",
       "subcategory": null,
       "brand": null,
       "image": null,
@@ -313,12 +374,13 @@ its `agent.json`.
 
 | Code | Meaning |
 | :--- | :--- |
-| `200` | Batch processed — may be a full or partial success. Inspect `summary` and `errors`. |
-| `400` | Unparseable body, unknown format, or no rows. |
+| `200` | Batch of up to 12 products processed — may be a full or partial success. Inspect `summary` and `errors`. |
+| `202` | Batch of 13 to 1,000 products accepted. Read the outcome with `getIngestJob`. |
+| `400` | Unparseable body, unknown format, no rows, or more than 1,000 products. |
 | `401` | Missing/invalid secret key, or a missing/invalid request signature. |
 | `402` | `subscription_expired` — the store's subscription is not active. |
 | `403` | A publishable key was used — ingestion requires a secret key. |
 | `409` | `idempotency_key_reused` — the `Idempotency-Key` was already used for a different batch. `idempotency_in_progress` — the first run with this key is still being processed; retry with the same key. |
 | `422` | Every row failed validation; nothing was written. A retry with the same `Idempotency-Key` replays this `422`. |
-| `429` | Rate limit exceeded. |
+| `429` | Rate limit exceeded, or the store already has the maximum number of accepted pushes in progress (`too_many_active_jobs`); carries `Retry-After`. |
 | `500` | Internal server error. |
