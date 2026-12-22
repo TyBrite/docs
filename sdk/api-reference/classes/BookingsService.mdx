@@ -1,0 +1,581 @@
+---
+title: "Bookings"
+description: "Reference for the BookingsService class in the Tybrite SDK."
+---
+
+The `BookingsService` class (accessed via `client.bookings`) lets a storefront sell appointments and classes: it lists the open times of a service and the providers who deliver it, holds a time for checkout or asks the store for one, and lets a signed-in customer see, move and cancel their bookings and see their passes.
+
+## Overview
+
+A service is a product whose options (for example a length, or a drop-in versus a course) are booked for a time. Each service is confirmed one of two ways, set by the store:
+
+1. **Instant.** The shopper holds an open time with `createBookingHold`, puts `hold_id` on the service line of `client.orders.createOrder` as `booking_hold_id`, and the booking is confirmed when the order is paid. An unpaid hold lapses at `hold_expires_at`.
+2. **On request.** The shopper asks for a time with `createBookingRequest`. The time is kept until the store accepts or declines, or until `hold_expires_at` passes. A request is not paid through checkout.
+
+Two shoppers can never take the same time: when a time is taken between listing and holding, the hold is refused with `409 slot_taken`. A class carries `seats_left` on each time and accepts holds until its places are full.
+
+Times are computed when asked and are never cached. Prices are in major units (`55` is 55.00 in the store's currency).
+
+**Key type behavior:**
+- **Publishable keys:** list times and providers, hold or ask for a time as a guest (`contact.email`) or as a signed-in customer, and the customer actions below with a customer credential.
+- **Secret keys:** the same storefront actions, for server-side use.
+- **Customer credential:** the customer actions (`listCustomerBookings`, `listCustomerPasses`, `getCustomerBooking`, `rescheduleCustomerBooking`, `cancelCustomerBooking`), and a hold or request that sends `customer_id`, require exactly one of `xAuthToken` (session token), `xExternalAuth` (bring-your-own-auth assertion) or `xIdpToken` (a token from the store's own identity provider). The credential must name the `customerId` in the request.
+
+---
+
+## `getServiceAvailability`
+
+Returns the start times a shopper can book for one option of a service, from `from` to `to` (at most 31 days). A time is open when a provider who delivers the option is working and not on time off, the store is open (for a service delivered at the store), and the whole service plus its setup and clean-up time fits without touching another booking. The store's lead time and booking horizon apply.
+
+```typescript
+const { data: times } = await client.bookings.getServiceAvailability({
+  productId: '20c3e4dd-10e4-4f17-b075-7716641c2e76',
+  variantId: 'fc9d17c1-2202-467f-a52c-f87fd00b7011',
+  from: '2026-12-29T13:00:00Z',
+  to: '2026-12-29T22:00:00Z',
+});
+
+for (const t of times) console.log(t.starts_at, t.price, t.seats_left);
+```
+
+**Parameters**
+
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `productId` | `string` | Yes | The service product. |
+| `variantId` | `string` | Yes | The option of the service. Must belong to `productId`. |
+| `from` | `string` | Yes | Start of the window (ISO 8601). |
+| `to` | `string` | Yes | End of the window (ISO 8601), at most 31 days after `from`. |
+| `resourceId` | `string` | No | Only this provider's times (from `listServiceResources`). |
+| `locationId` | `string` | No | Only times at this location. |
+
+**Response shape**
+
+```typescript
+{
+  data: ServiceSlot[]; // ordered by start time
+}
+
+interface ServiceSlot {
+  starts_at: string;
+  ends_at: string;
+  resource_id: string | null;
+  seats_left: number;   // places still open; 1 for a one-to-one service
+  price: number;        // major units, for this time and provider
+}
+```
+
+```json Response (200)
+{
+  "data": [
+    {
+      "starts_at": "2026-12-29T14:00:00+00:00",
+      "ends_at": "2026-12-29T15:00:00+00:00",
+      "resource_id": "05f80503-20b8-4b6f-b707-8cdccd48f360",
+      "seats_left": 1,
+      "price": 55
+    },
+    {
+      "starts_at": "2026-12-29T16:00:00+00:00",
+      "ends_at": "2026-12-29T17:00:00+00:00",
+      "resource_id": "05f80503-20b8-4b6f-b707-8cdccd48f360",
+      "seats_left": 1,
+      "price": 55
+    }
+  ]
+}
+```
+
+`price` is the option's price adjusted for the provider according to the store's provider pricing setting, so two providers of the same option can show different prices.
+
+---
+
+## `listServiceResources`
+
+Returns the active staff, rooms or equipment that deliver a service, in the store's order, with the name and photo the store shows to customers. `variant_ids` lists the options a provider delivers; `null` means every option. Pass a provider's `id` as `resourceId` to see only that provider's times, or as `resource_id` to book them.
+
+```typescript
+const { data: providers } = await client.bookings.listServiceResources({
+  productId: '20c3e4dd-10e4-4f17-b075-7716641c2e76',
+});
+```
+
+**Parameters**
+
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `productId` | `string` | Yes | The service product. |
+
+**Response shape**
+
+```typescript
+{
+  data: ServiceResource[];
+  product_id: string;
+}
+
+interface ServiceResource {
+  id: string;
+  kind: 'staff' | 'room' | 'equipment';
+  name: string | null;       // the name shown to customers; null when the store shows none
+  photo_url: string | null;
+  variant_ids: string[] | null;
+}
+```
+
+```json Response (200)
+{
+  "data": [
+    {
+      "id": "05f80503-20b8-4b6f-b707-8cdccd48f360",
+      "kind": "staff",
+      "name": null,
+      "photo_url": null,
+      "variant_ids": null
+    }
+  ],
+  "product_id": "20c3e4dd-10e4-4f17-b075-7716641c2e76"
+}
+```
+
+---
+
+## `createBookingHold`
+
+Holds an open time for a service that is confirmed instantly, so the shopper can pay for it. The hold lasts the store's hold time (10 minutes unless the store changed it); `hold_expires_at` says when it lapses. Put `hold_id` on the service line of `client.orders.createOrder` as `booking_hold_id`; the booking is confirmed when the order is paid.
+
+A hold is for a signed-in customer (`customer_id` with that customer's credential) or a guest (`contact.email`). A customer or email has at most three open holds or requests per store.
+
+```typescript
+const hold = await client.bookings.createBookingHold({
+  requestBody: {
+    variant_id: 'fc9d17c1-2202-467f-a52c-f87fd00b7011',
+    starts_at: '2026-12-29T16:00:00Z',
+    contact: { name: 'John Doe', email: 'john.doe@example.com' },
+    customer_note: 'First visit',
+  },
+});
+
+// Then, on the order: { variant_id, quantity: 1, booking_hold_id: hold.hold_id }
+```
+
+**Parameters**
+
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `requestBody` | `BookingPlaceRequest` | Yes | The time to hold (below). |
+| `xAuthToken` | `string` | When `customer_id` is sent | Customer session token. |
+| `xExternalAuth` | `string` | When `customer_id` is sent | Bring-your-own-auth assertion. |
+| `xIdpToken` | `string` | When `customer_id` is sent | Token from the store's identity provider. |
+
+**`BookingPlaceRequest`**
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `variant_id` | `string` | Yes | The option of the service. |
+| `starts_at` | `string` | Yes | One of the open times from `getServiceAvailability`. |
+| `resource_id` | `string` | No | A provider. Omit to let the store choose, when the service allows it. |
+| `location_id` | `string` | No | The location. |
+| `seats` | `number` | No | Places, for a class. 1 to 500. Default 1. |
+| `customer_id` | `string` | No | The signed-in customer. Requires their credential. |
+| `contact` | `{ name?, email?, phone? }` | When there is no `customer_id` | A guest's details; `email` is required for a guest. |
+| `customer_note` | `string` | No | A note to the store, up to 1,000 characters. |
+| `intake` | `object` | No | Answers to the service's intake questions, keyed by question id. |
+
+**Response shape**
+
+```typescript
+Booking & {
+  hold_id: string; // the id to send as booking_hold_id on the order line; same as id
+}
+```
+
+```json Response (201)
+{
+  "id": "f911da12-9c19-47a9-afe2-d23dcec02b19",
+  "status": "held",
+  "product_id": "20c3e4dd-10e4-4f17-b075-7716641c2e76",
+  "variant_id": "fc9d17c1-2202-467f-a52c-f87fd00b7011",
+  "resource_id": "05f80503-20b8-4b6f-b707-8cdccd48f360",
+  "location_id": null,
+  "customer_id": null,
+  "starts_at": "2026-12-29T16:00:00+00:00",
+  "ends_at": "2026-12-29T17:00:00+00:00",
+  "seats": 1,
+  "currency": "USD",
+  "price": 55,
+  "deposit_amount": 0,
+  "amount_paid": null,
+  "hold_expires_at": "2026-12-21T21:21:59.343041+00:00",
+  "reschedule_count": 0,
+  "order_id": null,
+  "within_free_window": null,
+  "fee_amount": null,
+  "refund_amount": null,
+  "fee_outstanding": null,
+  "hold_id": "f911da12-9c19-47a9-afe2-d23dcec02b19"
+}
+```
+
+**Errors**
+
+| Status | Code | Meaning |
+|--------|------|---------|
+| `409` | `slot_unavailable` | The time is not open. |
+| `409` | `slot_taken` | The time was just taken by another shopper. |
+| `409` | `conflict` | The service is confirmed by the store; ask for the time with `createBookingRequest`. |
+| `400` | `invalid_request` | A field is missing or malformed, or the body carries an unknown field. |
+
+---
+
+## `createBookingRequest`
+
+Asks for a time for a service the store confirms by hand. The time is kept for the customer until the store answers or until `hold_expires_at` (the answer-by time) passes. A request is not paid through checkout. Same body, credentials and limits as `createBookingHold`.
+
+```typescript
+const request = await client.bookings.createBookingRequest({
+  requestBody: {
+    variant_id: 'f187c6ef-d6d8-4c84-b2da-6f0ad3a838f1',
+    starts_at: '2026-12-29T18:00:00Z',
+    contact: { name: 'John Doe', email: 'john.doe@example.com' },
+  },
+});
+```
+
+**Parameters**
+
+The same as `createBookingHold`.
+
+**Response shape**
+
+```typescript
+Booking // status 'requested'
+```
+
+```json Response (201)
+{
+  "id": "af2fe158-a5b6-46be-84ca-c6b631a90710",
+  "status": "requested",
+  "product_id": "48c1f7ec-ecc3-4f17-bcbf-7ab849a36295",
+  "variant_id": "f187c6ef-d6d8-4c84-b2da-6f0ad3a838f1",
+  "resource_id": "3e0f67b8-330f-43d6-b3f5-8283e7f21f6c",
+  "location_id": null,
+  "customer_id": null,
+  "starts_at": "2026-12-29T18:00:00+00:00",
+  "ends_at": "2026-12-29T19:00:00+00:00",
+  "seats": 1,
+  "currency": "USD",
+  "price": 20,
+  "deposit_amount": 0,
+  "amount_paid": null,
+  "hold_expires_at": "2026-12-22T21:12:00.614848+00:00",
+  "reschedule_count": 0,
+  "order_id": null,
+  "within_free_window": null,
+  "fee_amount": null,
+  "refund_amount": null,
+  "fee_outstanding": null
+}
+```
+
+A service that is confirmed instantly refuses a request with `409 conflict`; hold the time instead.
+
+---
+
+## `listCustomerBookings`
+
+Lists the signed-in customer's bookings in this store and in the key's environment. Upcoming bookings are ordered soonest first; `when: 'past'` lists past bookings, most recent first.
+
+```typescript
+const { data: bookings, total } = await client.bookings.listCustomerBookings({
+  customerId: '73ec7ad0-d9aa-4ee2-a382-efa690eaab01',
+  xAuthToken: session.access_token,
+  when: 'upcoming',
+  status: 'confirmed,requested',
+});
+```
+
+**Parameters**
+
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `customerId` | `string` | Yes | The signed-in customer. |
+| `xAuthToken` / `xExternalAuth` / `xIdpToken` | `string` | Exactly one | The customer's credential. |
+| `status` | `string` | No | One or more statuses, comma-separated: `requested`, `held`, `confirmed`, `checked_in`, `completed`, `cancelled`, `declined`, `no_show`, `expired`. |
+| `when` | `'upcoming' \| 'past'` | No | Upcoming or past bookings. |
+| `limit` | `number` | No | Page size, 1–100. Default 50. |
+| `offset` | `number` | No | Number of bookings to skip. |
+
+**Response shape**
+
+```typescript
+{
+  data: Booking[];
+  total: number | null;
+  limit: number;
+  offset: number;
+}
+```
+
+```json Response (200)
+{
+  "data": [
+    {
+      "id": "f911da12-9c19-47a9-afe2-d23dcec02b19",
+      "status": "confirmed",
+      "product_id": "20c3e4dd-10e4-4f17-b075-7716641c2e76",
+      "variant_id": "fc9d17c1-2202-467f-a52c-f87fd00b7011",
+      "resource_id": "05f80503-20b8-4b6f-b707-8cdccd48f360",
+      "location_id": null,
+      "customer_id": "73ec7ad0-d9aa-4ee2-a382-efa690eaab01",
+      "starts_at": "2026-12-29T16:00:00+00:00",
+      "ends_at": "2026-12-29T17:00:00+00:00",
+      "seats": 1,
+      "currency": "USD",
+      "price": 55,
+      "deposit_amount": 0,
+      "amount_paid": 55,
+      "hold_expires_at": null,
+      "reschedule_count": 0,
+      "order_id": "5b0e9c1a-4f7d-4a51-9d2e-2f3c8b6a7e10",
+      "within_free_window": null,
+      "fee_amount": null,
+      "refund_amount": null,
+      "fee_outstanding": null
+    }
+  ],
+  "total": 1,
+  "limit": 50,
+  "offset": 0
+}
+```
+
+---
+
+## `listCustomerPasses`
+
+Lists the signed-in customer's passes in this store and in the key's environment, newest first. A pass is a number of sessions bought as a product and spent on bookings of the services it names, one session per place. Each pass carries its sessions left and its expiry. `state: 'active'` (the default) lists only passes with sessions that can still be spent; `state: 'all'` also lists passes that are used up, expired or ended by a refund.
+
+```typescript
+const { data: passes } = await client.bookings.listCustomerPasses({
+  customerId: '73ec7ad0-d9aa-4ee2-a382-efa690eaab01',
+  xAuthToken: session.access_token,
+});
+```
+
+**Parameters**
+
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `customerId` | `string` | Yes | The signed-in customer. |
+| `xAuthToken` / `xExternalAuth` / `xIdpToken` | `string` | Exactly one | The customer's credential. |
+| `state` | `'active' \| 'all'` | No | Default `'active'`. |
+| `limit` | `number` | No | Page size, 1–100. Default 50. |
+| `offset` | `number` | No | Number of passes to skip. |
+
+**Response shape**
+
+```typescript
+{
+  data: CustomerPass[];
+  total: number | null; // set for state 'all'; null for state 'active'
+  limit: number;
+  offset: number;
+}
+
+interface CustomerPass {
+  id: string;
+  name: string;
+  product_id: string | null;
+  variant_id: string | null;
+  sessions_total: number;
+  sessions_used: number;
+  sessions_left: number;
+  state: 'active' | 'used' | 'expired' | 'void';
+  expires_at: string | null;
+  price: number | null;          // major units
+  currency: string | null;
+  eligible_product_ids: string[];
+  eligible_variant_ids: string[];
+  order_id: string | null;
+  created_at: string | null;
+}
+```
+
+```json Response (200)
+{
+  "data": [
+    {
+      "id": "c4a1d2e3-7b8f-4c90-a1b2-3c4d5e6f7a80",
+      "name": "10-class pass",
+      "product_id": "9e2f4b6a-1c3d-4e5f-8a9b-0c1d2e3f4a5b",
+      "variant_id": "7d8e9f0a-1b2c-4d3e-9f4a-5b6c7d8e9f0a",
+      "sessions_total": 10,
+      "sessions_used": 3,
+      "sessions_left": 7,
+      "state": "active",
+      "expires_at": "2027-06-21T00:00:00+00:00",
+      "price": 150,
+      "currency": "USD",
+      "eligible_product_ids": ["48c1f7ec-ecc3-4f17-bcbf-7ab849a36295"],
+      "eligible_variant_ids": [],
+      "order_id": "2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d",
+      "created_at": "2026-12-21T15:04:11.218934+00:00"
+    }
+  ],
+  "total": null,
+  "limit": 50,
+  "offset": 0
+}
+```
+
+---
+
+## `getCustomerBooking`
+
+Returns one booking of the signed-in customer.
+
+```typescript
+const booking = await client.bookings.getCustomerBooking({
+  id: 'f911da12-9c19-47a9-afe2-d23dcec02b19',
+  customerId: '73ec7ad0-d9aa-4ee2-a382-efa690eaab01',
+  xAuthToken: session.access_token,
+});
+```
+
+**Parameters**
+
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `id` | `string` | Yes | The booking. |
+| `customerId` | `string` | Yes | The signed-in customer. |
+| `xAuthToken` / `xExternalAuth` / `xIdpToken` | `string` | Exactly one | The customer's credential. |
+
+**Response shape**
+
+```typescript
+Booking
+```
+
+A booking of another customer answers `404 not_found`.
+
+---
+
+## `rescheduleCustomerBooking`
+
+Moves the signed-in customer's booking to another open time, within the policy in force when it was booked. Moves close `reschedule_until_hours` before the start (`409 reschedule_window_closed`), and at most `max_reschedules` moves are allowed (`409 reschedule_limit`). Only a requested or confirmed booking moves. The booking keeps its id, and `reschedule_count` rises by one.
+
+```typescript
+const moved = await client.bookings.rescheduleCustomerBooking({
+  id: 'f911da12-9c19-47a9-afe2-d23dcec02b19',
+  xAuthToken: session.access_token,
+  requestBody: {
+    customer_id: '73ec7ad0-d9aa-4ee2-a382-efa690eaab01',
+    starts_at: '2026-12-29T20:00:00Z',
+  },
+});
+```
+
+**Parameters**
+
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `id` | `string` | Yes | The booking. |
+| `requestBody.customer_id` | `string` | Yes | The signed-in customer. |
+| `requestBody.starts_at` | `string` | Yes | The new time, one of the open times from `getServiceAvailability`. |
+| `requestBody.resource_id` | `string` | No | A different provider. |
+| `xAuthToken` / `xExternalAuth` / `xIdpToken` | `string` | Exactly one | The customer's credential. |
+
+**Response shape**
+
+```typescript
+Booking // the moved booking, same id
+```
+
+---
+
+## `cancelCustomerBooking`
+
+Cancels the signed-in customer's booking before it starts. Inside the free window (`free_until_hours` before the start) nothing is charged; later, the store's late fee (`late_fee_percent` of the price) is kept. The response states the outcome in major units: `fee_amount`, `refund_amount` (what was paid less the fee) and `fee_outstanding` (the part of the fee not covered by what was paid).
+
+```typescript
+const cancelled = await client.bookings.cancelCustomerBooking({
+  id: 'f911da12-9c19-47a9-afe2-d23dcec02b19',
+  xAuthToken: session.access_token,
+  requestBody: {
+    customer_id: '73ec7ad0-d9aa-4ee2-a382-efa690eaab01',
+    reason: 'Schedule changed',
+  },
+});
+
+if (!cancelled.within_free_window) console.log(`Late fee: ${cancelled.fee_amount}`);
+```
+
+**Parameters**
+
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `id` | `string` | Yes | The booking. |
+| `requestBody.customer_id` | `string` | Yes | The signed-in customer. |
+| `requestBody.reason` | `string` | No | Why the customer cancels. |
+| `xAuthToken` / `xExternalAuth` / `xIdpToken` | `string` | Exactly one | The customer's credential. |
+
+**Response shape**
+
+```typescript
+Booking & {
+  within_free_window: boolean;
+  fee_amount: number;
+  refund_amount: number;
+  fee_outstanding: number;
+}
+```
+
+```json Response (200)
+{
+  "id": "f911da12-9c19-47a9-afe2-d23dcec02b19",
+  "status": "cancelled",
+  "product_id": "20c3e4dd-10e4-4f17-b075-7716641c2e76",
+  "variant_id": "fc9d17c1-2202-467f-a52c-f87fd00b7011",
+  "resource_id": "05f80503-20b8-4b6f-b707-8cdccd48f360",
+  "location_id": null,
+  "customer_id": "73ec7ad0-d9aa-4ee2-a382-efa690eaab01",
+  "starts_at": "2026-12-29T16:00:00+00:00",
+  "ends_at": "2026-12-29T17:00:00+00:00",
+  "seats": 1,
+  "currency": "USD",
+  "price": 55,
+  "deposit_amount": 0,
+  "amount_paid": 55,
+  "hold_expires_at": null,
+  "reschedule_count": 0,
+  "order_id": "5b0e9c1a-4f7d-4a51-9d2e-2f3c8b6a7e10",
+  "within_free_window": true,
+  "fee_amount": 0,
+  "refund_amount": 55,
+  "fee_outstanding": 0
+}
+```
+
+---
+
+## The `Booking` object
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `id` | `string` | The booking. |
+| `status` | `string` | `requested`, `held`, `confirmed`, `checked_in`, `completed`, `cancelled`, `declined`, `no_show` or `expired`. |
+| `product_id` / `variant_id` | `string` | The service and its option. |
+| `resource_id` | `string \| null` | The provider. |
+| `location_id` | `string \| null` | The location. |
+| `customer_id` | `string \| null` | The customer; `null` for a guest. |
+| `starts_at` / `ends_at` | `string` | The booked time. |
+| `seats` | `number` | Places booked. |
+| `currency` | `string \| null` | The store's currency for the booking. |
+| `price` | `number \| null` | Price in major units. |
+| `deposit_amount` | `number \| null` | Deposit charged at checkout, in major units. |
+| `amount_paid` | `number \| null` | Amount paid, in major units. |
+| `hold_expires_at` | `string \| null` | When a hold lapses, or when a request must be answered by. |
+| `reschedule_count` | `number` | How many times the booking was moved. |
+| `order_id` | `string \| null` | The order that paid for the booking. |
+| `within_free_window` / `fee_amount` / `refund_amount` / `fee_outstanding` | `boolean \| number \| null` | Set on a cancellation (see `cancelCustomerBooking`). |

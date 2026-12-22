@@ -648,6 +648,8 @@ tags:
     description: Campaigns — a discount with a budget behind it
   - name: Gift Cards
     description: Gift card management
+  - name: Bookings
+    description: Open times for services, holds for checkout, and a signed-in customer's own bookings
   - name: Messaging
     description: Real-time customer support messaging
   - name: GC Connect
@@ -788,7 +790,8 @@ tags:
 
       **What it does:**
       - Accepts a batch of products as **JSON, XML, or CSV** (set the `Content-Type`, or
-        `?format=`). One request can carry many products.
+        `?format=`). A request of up to 12 products is processed before the response; a request of
+        up to 1,000 products is accepted with `202`, and `GET /v1/ingest/jobs/{id}` returns its result.
       - **Upserts by SKU**: a product whose SKU already exists is updated; a new SKU is created.
         Use `?strategy=create_only` to skip existing SKUs instead of updating them.
       - **Groups variants**: rows that share a `product_group` become variants of a single
@@ -4774,6 +4777,10 @@ paths:
           `max_per_order` (`400 ticket_limit_exceeded`) and a sold-out ticket type or full venue
           (`409 insufficient_stock`). `409 not_available` marks an item that can no longer be sold by the
           store. `items[].attendee_names` names the people on group tickets.
+        - **Per-order limits.** A variant can carry `min_per_order` and `max_per_order`. The quantities of
+          one variant across the order's items are summed and checked against them: above the maximum is
+          `400 quantity_above_maximum` (`details.max_per_order`), below the minimum is
+          `400 quantity_below_minimum` (`details.min_per_order`), each with `details.variant_id`.
         - **Line fields.** `items[].custom_fields` answers the merchant's fields for the line. A required
           field that is empty on an event ticket or a code is refused with `400 line_field_required`, with
           `details.item_index` and `details.field_name`.
@@ -5037,6 +5044,13 @@ paths:
                         example:
                           - Ada Lovelace
                           - Alan Turing
+                      booking_hold_id:
+                        type:
+                          - string
+                          - 'null'
+                        format: uuid
+                        description: 'Services booked for a time only. The `id` of a time held for this buyer with `POST /v1/bookings/holds`, for this line''s variant, with `seats` equal to the line''s `quantity`. The hold belongs to the order''s `customer_id`, or to the email the hold or the customer carries when it matches `customer_email`. The line is charged the booking''s amount per place: the deposit when the service takes one, otherwise the full price (`unit_price`, when sent, must match it). The time stays held through the store''s payment window and the booking is confirmed when the order is paid; a failed payment releases the time and a refunded order cancels the booking. The booking''s questions are answered in `custom_fields`; a missing answer is refused with `400 line_field_required`. A service that takes requests rather than instant bookings cannot be bought at checkout (`400 booking_request_only`); an instant-booking service line without a hold is refused with `400 booking_hold_required`, a hold on a line that is not such a service with `400 booking_not_applicable`, and a hold for another variant or number of places with `400 booking_hold_mismatch`. A hold that is not this buyer''s, this store''s or this environment''s answers `404 booking_hold_not_found`.'
+                        example: 3f0c2b8e-7d1a-4c55-9a8e-2b6d1e4f9c10
                 payment_method:
                   type: string
                   description: 'Payment method identifier (required): one of `card`, `stripe`, `paypal`, `paystack`, `mpesa`, `mpesa_c2b`, `cash`, `bank_transfer`, `free`, or the identifier of one of the store''s own payment providers as listed by `GET /v1/payments/methods`. On a live key the order may name only a method the store has switched on (`card` and `free` aside); any other value answers 400 with the list the store accepts. A test key is not held to the store''s switches. `free` is for an order whose `total_amount` is 0 and whose items are all downloads or event tickets; the order is created paid, for a signed-in shopper (see `x-auth-token`). It may be omitted on such an order. Any other zero-total order is refused.'
@@ -5628,41 +5642,24 @@ paths:
                   created_at: '2026-02-19T10:30:00Z'
         '202':
           description: |
-            Accepted for processing under load — the order was **not** created synchronously; it will be
-            created a moment later and is guaranteed to use the `Idempotency-Key` you sent. The response
-            body does **not** contain the order.
+            Accepted for processing under load: the order was **not** created before the response. It is
+            created a moment later under the `Idempotency-Key` you sent, and the response body does **not**
+            contain the order.
 
-            This happens only on deployments where deferred order writes are enabled (marketplace
-            deployments enable it by default; others opt in), and only when the deployment is under a
-            sustained order surge. Below that load, and on deployments without it enabled, order creation
-            is synchronous and returns `201`. Deferral protects everyone from an order spike by turning it
-            into a brief delay for the order that caused it, rather than errors for all.
+            A deployment answers `202` only when deferred order writes are enabled for it and the store's
+            own backlog or order rate is high; deployments that run a marketplace have them enabled by
+            default and others opt in. Below that load, and on deployments without them enabled, order
+            creation is synchronous and returns `201`. Deferral turns an order spike into a brief delay for
+            the store that caused it instead of errors for everyone.
 
-            **How to handle it:** treat `202` as success-in-progress, not failure. Retrieve the order by
-            replaying `POST /v1/orders` with the same `Idempotency-Key` (it returns `200` with the order
-            once created), or poll `GET /v1/orders/{id}` if you obtain the id another way. A client that
-            only understands `201` and does not poll should not enable this feature.
+            **Reading the accepted order.** Send the same `POST /v1/orders` again with the same
+            `Idempotency-Key` and the same body. It answers `200` with the order once the order exists,
+            and `202` again while it is still waiting; wait a few seconds between attempts. `GET /v1/orders/{id}`
+            reads the order when its id is known by other means. A client that does not handle `202` should not enable deferred order writes.
           content:
             application/json:
               schema:
-                type: object
-                required:
-                  - status
-                  - idempotency_key
-                properties:
-                  status:
-                    type: string
-                    enum:
-                      - accepted
-                    description: Always `accepted` — the order is queued, not yet created.
-                  message:
-                    type: string
-                    description: Human-readable explanation.
-                  idempotency_key:
-                    type: string
-                    description: |
-                      The key this order will be created under. Replay the create with this key to fetch
-                      the order once it exists.
+                $ref: '#/components/schemas/OrderAccepted'
               example:
                 status: accepted
                 message: Order accepted and queued for processing under current load; it will be created shortly. Poll by Idempotency-Key.
@@ -5795,6 +5792,7 @@ paths:
             A `subscribe_save` order without a `customer_id` is refused with `account_required`: a subscription needs a signed-in shopper, so have the shopper sign in or create an account and send their `customer_id`. A free order (`total_amount` 0) without a signed-in shopper is refused the same way.
             An event ticket that cannot be bought is refused with `ticket_sale_closed` (sales not open or closed), `ticket_event_ended`, or `insufficient_stock` (the ticket type is sold out or the venue is full); `not_available` marks an item the store can no longer sell. A gift card that has less available than the order needs, because another checkout is using it, is refused with `gift_card_unavailable`; the card is held for an order until it is paid or closed unpaid. A campaign whose budget no longer covers the order's discount, because other open orders have reserved it, is refused with `campaign_budget_exhausted`; re-price the cart and send the order again.
             A store that has chosen not to take orders while it is closed refuses an order placed outside its opening hours with `store_closed`. For a pickup order the hours are those of the pickup location. `details.next_open_time` is when the store next opens (a timestamp with the store's UTC offset, looking up to 14 days ahead), or null when there is none. No order is created and nothing is held.
+            A line with a `booking_hold_id` is refused when the held time has expired (`booking_hold_expired`), is already on another order (`booking_hold_in_use`), can no longer be kept (`booking_hold_unavailable`), or the store has stopped taking bookings (`bookings_off`). No order is created.
           content:
             application/json:
               schema:
@@ -8181,7 +8179,7 @@ paths:
                 session_id: session-abc123-xyz789
                 customer_id: null
         '400':
-          description: Invalid request or insufficient stock
+          description: 'Invalid request, insufficient stock, or a quantity outside the variant''s per-order limits: `quantity_above_maximum` (with `details.max_per_order`) or `quantity_below_minimum` (with `details.min_per_order`). The limits apply to the cart line''s total quantity.'
           content:
             application/json:
               schema:
@@ -8361,6 +8359,16 @@ paths:
           $ref: '#/components/responses/CustomerForbiddenError'
         '404':
           $ref: '#/components/responses/NotFoundError'
+        '409':
+          description: 'The item no longer sells online (`not_available`): the option was switched off for the online store or the product was taken offline. Remove the line.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: not_available
+                  message: This item is no longer sold online. Remove it from the cart.
         '429':
           $ref: '#/components/responses/RateLimitError'
         '500':
@@ -9064,7 +9072,7 @@ paths:
                 session_id: session-abc123-xyz789
                 customer_id: 890a67bf-b5fe-4ede-ae2c-703ed7663257
         '400':
-          description: Invalid request or insufficient stock
+          description: 'Invalid request, insufficient stock, or a quantity outside the variant''s per-order limits: `quantity_above_maximum` (with `details.max_per_order`) or `quantity_below_minimum` (with `details.min_per_order`). The limits apply to the cart line''s total quantity.'
           content:
             application/json:
               schema:
@@ -30392,6 +30400,795 @@ paths:
           $ref: '#/components/responses/RateLimitError'
         '500':
           $ref: '#/components/responses/ServerError'
+  /v1/services/{product_id}/availability:
+    get:
+      operationId: getServiceAvailability
+      tags:
+        - Bookings
+      summary: List open times for a service
+      description: |
+        Returns the start times a shopper can book for one option of a service, from `from` to `to` (at most 31 days).
+        A time is open when a provider who delivers the option is working, is not on time off, the store is open (for a
+        service delivered at the store), and the whole service plus its setup and clean-up time fits without touching
+        another booking. The store's lead time and booking horizon apply.
+
+        For a class (more than one place per time) each time carries `seats_left`. `price` is the price for that time
+        and provider in major units: the option's price, adjusted for the provider according to the store's provider
+        pricing setting.
+
+        Times are computed when asked and are never cached. Accessible with publishable and secret keys.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: product_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: The service product.
+        - name: variant_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: The option of the service (for example a length). Must belong to `product_id`.
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+          description: Start of the window (ISO 8601).
+        - name: to
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+          description: End of the window (ISO 8601), at most 31 days after `from`.
+        - name: resource_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+          description: Only this provider's times (from `GET /v1/services/{product_id}/resources`).
+        - name: location_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+          description: Only times at this location.
+      responses:
+        '200':
+          description: Open times, ordered by start time.
+          headers:
+            Tybrite-Environment:
+              $ref: '#/components/headers/TybriteEnvironment'
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                  - product_id
+                  - variant_id
+                  - from
+                  - to
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ServiceSlot'
+                  product_id:
+                    type: string
+                    format: uuid
+                  variant_id:
+                    type: string
+                    format: uuid
+                  from:
+                    type: string
+                    format: date-time
+                  to:
+                    type: string
+                    format: date-time
+              example:
+                data:
+                  - starts_at: '2027-01-12T14:00:00.000Z'
+                    ends_at: '2027-01-12T15:00:00.000Z'
+                    resource_id: 5b7f3e1c-2d4a-4c8e-9f10-1a2b3c4d5e6f
+                    seats_left: null
+                    price: 65
+                product_id: 0f87df67-4798-4aaa-acb5-0f252685531d
+                variant_id: 36a700de-b5b6-4a53-8d45-9f7c1806d99d
+                from: '2027-01-12T00:00:00.000Z'
+                to: '2027-01-13T00:00:00.000Z'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /v1/services/{product_id}/resources:
+    get:
+      operationId: listServiceResources
+      tags:
+        - Bookings
+      summary: List the providers of a service
+      description: |
+        Returns the active staff, rooms or equipment that deliver a service, with the name and photo the store shows to
+        customers. `variant_ids` lists the options a provider delivers; `null` means every option. Pass a provider's
+        `id` as `resource_id` to see only that provider's times or to book them.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: product_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Providers, in the store's order.
+          headers:
+            Tybrite-Environment:
+              $ref: '#/components/headers/TybriteEnvironment'
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                  - product_id
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ServiceResource'
+                  product_id:
+                    type: string
+                    format: uuid
+              example:
+                data:
+                  - id: 5b7f3e1c-2d4a-4c8e-9f10-1a2b3c4d5e6f
+                    kind: staff
+                    name: Ana
+                    photo_url: https://cdn.example.com/staff/ana.jpg
+                    variant_ids: null
+                product_id: 0f87df67-4798-4aaa-acb5-0f252685531d
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /v1/bookings/holds:
+    post:
+      operationId: createBookingHold
+      tags:
+        - Bookings
+      summary: Hold a time for checkout
+      description: |
+        Holds an open time for a service whose bookings are confirmed instantly, so the shopper can pay for it. The hold
+        lasts the store's hold time (10 minutes unless the store changed it); `hold_expires_at` says when it lapses. Put
+        `hold_id` on the service line of `POST /v1/orders`; the booking is confirmed when the order is paid.
+
+        A hold is for a signed-in customer (`customer_id` with that customer's credential) or a guest (`contact.email`).
+        A customer or email may have at most three open holds or requests per store. `409 slot_unavailable` means the
+        time is not open; `409 slot_taken` means it was just taken.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CustomerAuthToken'
+        - $ref: '#/components/parameters/CustomerExternalAuth'
+        - $ref: '#/components/parameters/CustomerIdpToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookingPlaceRequest'
+            example:
+              variant_id: 36a700de-b5b6-4a53-8d45-9f7c1806d99d
+              starts_at: '2027-01-12T14:00:00.000Z'
+              resource_id: 5b7f3e1c-2d4a-4c8e-9f10-1a2b3c4d5e6f
+              contact:
+                name: Jo Smith
+                email: jo@example.com
+      responses:
+        '201':
+          description: The hold.
+          headers:
+            Tybrite-Environment:
+              $ref: '#/components/headers/TybriteEnvironment'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Booking'
+                  - type: object
+                    required:
+                      - hold_id
+                    properties:
+                      hold_id:
+                        type: string
+                        format: uuid
+                        description: The id to send as `booking_hold_id` on the order line. Same as `id`.
+              example:
+                id: 8c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f
+                hold_id: 8c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f
+                status: held
+                product_id: 0f87df67-4798-4aaa-acb5-0f252685531d
+                variant_id: 36a700de-b5b6-4a53-8d45-9f7c1806d99d
+                resource_id: 5b7f3e1c-2d4a-4c8e-9f10-1a2b3c4d5e6f
+                location_id: null
+                customer_id: null
+                starts_at: '2027-01-12T14:00:00.000Z'
+                ends_at: '2027-01-12T15:00:00.000Z'
+                seats: 1
+                currency: USD
+                price: 65
+                deposit_amount: 13
+                amount_paid: null
+                hold_expires_at: '2027-01-10T09:10:00.000Z'
+                reschedule_count: 0
+                order_id: null
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/CustomerAuthError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /v1/bookings/requests:
+    post:
+      operationId: createBookingRequest
+      tags:
+        - Bookings
+      summary: Ask for a time
+      description: |
+        Asks for a time for a service the store confirms by hand. The time is kept for the customer until the store
+        answers or the answer-by time (`hold_expires_at`) passes. A request is not paid through checkout. Same body and
+        limits as `POST /v1/bookings/holds`.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CustomerAuthToken'
+        - $ref: '#/components/parameters/CustomerExternalAuth'
+        - $ref: '#/components/parameters/CustomerIdpToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookingPlaceRequest'
+            example:
+              variant_id: 36a700de-b5b6-4a53-8d45-9f7c1806d99d
+              starts_at: '2027-01-12T14:00:00.000Z'
+              customer_id: a1b2c3d4-5e6f-4abc-9def-000000000abc
+      responses:
+        '201':
+          description: The request, with status `requested`.
+          headers:
+            Tybrite-Environment:
+              $ref: '#/components/headers/TybriteEnvironment'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+              example:
+                id: 9d2e3f4a-5b6c-4d7e-8f9a-0b1c2d3e4f5a
+                status: requested
+                product_id: 0f87df67-4798-4aaa-acb5-0f252685531d
+                variant_id: 36a700de-b5b6-4a53-8d45-9f7c1806d99d
+                resource_id: 5b7f3e1c-2d4a-4c8e-9f10-1a2b3c4d5e6f
+                location_id: null
+                customer_id: a1b2c3d4-5e6f-4abc-9def-000000000abc
+                starts_at: '2027-01-12T14:00:00.000Z'
+                ends_at: '2027-01-12T15:00:00.000Z'
+                seats: 1
+                currency: USD
+                price: 65
+                deposit_amount: null
+                amount_paid: null
+                hold_expires_at: '2027-01-10T21:00:00.000Z'
+                reschedule_count: 0
+                order_id: null
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/CustomerAuthError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /v1/bookings:
+    get:
+      operationId: listCustomerBookings
+      tags:
+        - Bookings
+      summary: List a customer's bookings
+      description: |
+        Lists the signed-in customer's bookings in this store and in the key's environment, newest start last
+        (`when=past`: newest first). Requires the customer's credential for `customer_id`.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CustomerAuthToken'
+        - $ref: '#/components/parameters/CustomerExternalAuth'
+        - $ref: '#/components/parameters/CustomerIdpToken'
+        - name: customer_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+          description: One or more statuses, comma-separated (`requested`, `held`, `confirmed`, `checked_in`, `completed`, `cancelled`, `declined`, `no_show`, `expired`).
+        - name: when
+          in: query
+          required: false
+          schema:
+            type: string
+            enum:
+              - upcoming
+              - past
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: The customer's bookings.
+          headers:
+            Tybrite-Environment:
+              $ref: '#/components/headers/TybriteEnvironment'
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                  - limit
+                  - offset
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Booking'
+                  total:
+                    type:
+                      - integer
+                      - 'null'
+                  limit:
+                    type: integer
+                  offset:
+                    type: integer
+              example:
+                data:
+                  - id: 8c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f
+                    status: confirmed
+                    product_id: 0f87df67-4798-4aaa-acb5-0f252685531d
+                    variant_id: 36a700de-b5b6-4a53-8d45-9f7c1806d99d
+                    resource_id: 5b7f3e1c-2d4a-4c8e-9f10-1a2b3c4d5e6f
+                    location_id: null
+                    customer_id: a1b2c3d4-5e6f-4abc-9def-000000000abc
+                    starts_at: '2027-01-12T14:00:00.000Z'
+                    ends_at: '2027-01-12T15:00:00.000Z'
+                    seats: 1
+                    currency: USD
+                    price: 65
+                    deposit_amount: 13
+                    amount_paid: 13
+                    hold_expires_at: null
+                    reschedule_count: 0
+                    order_id: 4e5f6a7b-8c9d-4e0f-a1b2-c3d4e5f6a7b8
+                    service_name: Haircut
+                    option_name: 60 min
+                    provider_name: Ana
+                total: 1
+                limit: 50
+                offset: 0
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/CustomerAuthError'
+        '403':
+          $ref: '#/components/responses/CustomerForbiddenError'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /v1/bookings/passes:
+    get:
+      operationId: listCustomerPasses
+      tags:
+        - Bookings
+      summary: List a customer's passes
+      description: |
+        Lists the signed-in customer's passes in this store and in the key's environment, newest first. A pass is a number of
+        sessions bought as a product and spent on bookings of the services it names, one session per place; each pass carries its
+        sessions left and its expiry. `state=active` (the default) lists only passes with sessions that can still be spent;
+        `state=all` also lists passes that are used up, expired or ended by a refund. Requires the customer's credential for
+        `customer_id`.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CustomerAuthToken'
+        - $ref: '#/components/parameters/CustomerExternalAuth'
+        - $ref: '#/components/parameters/CustomerIdpToken'
+        - name: customer_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: state
+          in: query
+          required: false
+          schema:
+            type: string
+            enum:
+              - active
+              - all
+            default: active
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: The customer's passes. `total` is set for `state=all` and null for `state=active`.
+          headers:
+            Tybrite-Environment:
+              $ref: '#/components/headers/TybriteEnvironment'
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                  - limit
+                  - offset
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CustomerPass'
+                  total:
+                    type:
+                      - integer
+                      - 'null'
+                  limit:
+                    type: integer
+                  offset:
+                    type: integer
+              example:
+                data:
+                  - id: 3d4e5f60-7a8b-4c9d-8e0f-1a2b3c4d5e6f
+                    name: 10-class pass
+                    product_id: 7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d
+                    variant_id: 8b9c0d1e-2f3a-4b4c-9d5e-6f7a8b9c0d1e
+                    sessions_total: 10
+                    sessions_used: 3
+                    sessions_left: 7
+                    state: active
+                    expires_at: '2027-03-21T10:00:00.000Z'
+                    price: 120
+                    currency: USD
+                    eligible_product_ids:
+                      - 0f87df67-4798-4aaa-acb5-0f252685531d
+                    eligible_variant_ids: []
+                    order_id: 4e5f6a7b-8c9d-4e0f-a1b2-c3d4e5f6a7b8
+                    created_at: '2026-12-21T10:00:00.000Z'
+                total: null
+                limit: 50
+                offset: 0
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/CustomerAuthError'
+        '403':
+          $ref: '#/components/responses/CustomerForbiddenError'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /v1/bookings/{id}:
+    get:
+      operationId: getCustomerBooking
+      tags:
+        - Bookings
+      summary: Get one of a customer's bookings
+      description: Returns one booking of the signed-in customer. Requires the customer's credential for `customer_id`.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/CustomerAuthToken'
+        - $ref: '#/components/parameters/CustomerExternalAuth'
+        - $ref: '#/components/parameters/CustomerIdpToken'
+        - name: customer_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: The booking.
+          headers:
+            Tybrite-Environment:
+              $ref: '#/components/headers/TybriteEnvironment'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+              example:
+                id: 8c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f
+                status: confirmed
+                product_id: 0f87df67-4798-4aaa-acb5-0f252685531d
+                variant_id: 36a700de-b5b6-4a53-8d45-9f7c1806d99d
+                resource_id: 5b7f3e1c-2d4a-4c8e-9f10-1a2b3c4d5e6f
+                location_id: null
+                customer_id: a1b2c3d4-5e6f-4abc-9def-000000000abc
+                starts_at: '2027-01-12T14:00:00.000Z'
+                ends_at: '2027-01-12T15:00:00.000Z'
+                seats: 1
+                currency: USD
+                price: 65
+                deposit_amount: 13
+                amount_paid: 13
+                hold_expires_at: null
+                reschedule_count: 0
+                order_id: 4e5f6a7b-8c9d-4e0f-a1b2-c3d4e5f6a7b8
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/CustomerAuthError'
+        '403':
+          $ref: '#/components/responses/CustomerForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /v1/bookings/{id}/reschedule:
+    post:
+      operationId: rescheduleCustomerBooking
+      tags:
+        - Bookings
+      summary: Move a booking
+      description: |
+        Moves the signed-in customer's booking to another open time, within the policy in force when it was booked:
+        moves close `reschedule_until_hours` before the start (`409 reschedule_window_closed`) and at most
+        `max_reschedules` moves are allowed (`409 reschedule_limit`). Only a requested or confirmed booking moves.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/CustomerAuthToken'
+        - $ref: '#/components/parameters/CustomerExternalAuth'
+        - $ref: '#/components/parameters/CustomerIdpToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - customer_id
+                - starts_at
+              properties:
+                customer_id:
+                  type: string
+                  format: uuid
+                starts_at:
+                  type: string
+                  format: date-time
+                  description: The new start, one of the open times.
+                resource_id:
+                  type: string
+                  format: uuid
+                  description: Another provider; omit to keep the current one.
+            example:
+              customer_id: a1b2c3d4-5e6f-4abc-9def-000000000abc
+              starts_at: '2027-01-12T16:00:00.000Z'
+      responses:
+        '200':
+          description: The moved booking (same id).
+          headers:
+            Tybrite-Environment:
+              $ref: '#/components/headers/TybriteEnvironment'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+              example:
+                id: 8c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f
+                status: confirmed
+                product_id: 0f87df67-4798-4aaa-acb5-0f252685531d
+                variant_id: 36a700de-b5b6-4a53-8d45-9f7c1806d99d
+                resource_id: 5b7f3e1c-2d4a-4c8e-9f10-1a2b3c4d5e6f
+                location_id: null
+                customer_id: a1b2c3d4-5e6f-4abc-9def-000000000abc
+                starts_at: '2027-01-12T16:00:00.000Z'
+                ends_at: '2027-01-12T17:00:00.000Z'
+                seats: 1
+                currency: USD
+                price: 65
+                deposit_amount: 13
+                amount_paid: 13
+                hold_expires_at: null
+                reschedule_count: 1
+                order_id: 4e5f6a7b-8c9d-4e0f-a1b2-c3d4e5f6a7b8
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/CustomerAuthError'
+        '403':
+          $ref: '#/components/responses/CustomerForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /v1/bookings/{id}/cancel:
+    post:
+      operationId: cancelCustomerBooking
+      tags:
+        - Bookings
+      summary: Cancel a booking
+      description: |
+        Cancels the signed-in customer's booking before it starts. Inside the free window (`free_until_hours` before the
+        start) nothing is charged; later, the store's late fee (`late_fee_percent` of the price) is kept. The response
+        states the outcome in major units: `fee_amount`, `refund_amount` (what was paid less the fee) and
+        `fee_outstanding` (the part of the fee not covered by what was paid).
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/CustomerAuthToken'
+        - $ref: '#/components/parameters/CustomerExternalAuth'
+        - $ref: '#/components/parameters/CustomerIdpToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - customer_id
+              properties:
+                customer_id:
+                  type: string
+                  format: uuid
+                reason:
+                  type: string
+                  maxLength: 500
+            example:
+              customer_id: a1b2c3d4-5e6f-4abc-9def-000000000abc
+              reason: Can't make it
+      responses:
+        '200':
+          description: The cancelled booking and its outcome.
+          headers:
+            Tybrite-Environment:
+              $ref: '#/components/headers/TybriteEnvironment'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Booking'
+                  - type: object
+                    properties:
+                      fee_percent:
+                        type:
+                          - number
+                          - 'null'
+              example:
+                id: 8c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f
+                status: cancelled
+                product_id: 0f87df67-4798-4aaa-acb5-0f252685531d
+                variant_id: 36a700de-b5b6-4a53-8d45-9f7c1806d99d
+                resource_id: 5b7f3e1c-2d4a-4c8e-9f10-1a2b3c4d5e6f
+                location_id: null
+                customer_id: a1b2c3d4-5e6f-4abc-9def-000000000abc
+                starts_at: '2027-01-12T14:00:00.000Z'
+                ends_at: '2027-01-12T15:00:00.000Z'
+                seats: 1
+                currency: USD
+                price: 65
+                deposit_amount: 13
+                amount_paid: 13
+                hold_expires_at: null
+                reschedule_count: 0
+                order_id: 4e5f6a7b-8c9d-4e0f-a1b2-c3d4e5f6a7b8
+                within_free_window: true
+                fee_percent: 0
+                fee_amount: 0
+                refund_amount: 13
+                fee_outstanding: 0
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/CustomerAuthError'
+        '403':
+          $ref: '#/components/responses/CustomerForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '500':
+          $ref: '#/components/responses/ServerError'
   /v1/promotions:
     get:
       operationId: listPromotions
@@ -41832,6 +42629,21 @@ paths:
                     codes, files and ticket tokens are never included. These events fire for production
                     orders only.
 
+                    **Bookings:** `booking.created` (a booked time for a service first exists: a request
+                    waiting for the store's approval, a booking the store made, or a held time confirmed by
+                    its order's payment; a held time is not announced on its own), `booking.updated` (any
+                    other change of status: a request approved, declined or lapsed, a check-in, a no-show;
+                    or a move to a new start time or provider, which carries `changed_fields` and the old
+                    values in `previous_attributes`), `booking.cancelled` (carries `reason`,
+                    `within_free_window`, `fee_amount`, `refund_amount` and `fee_outstanding`) and
+                    `booking.completed`. The payload object carries `id`, `status`, `product_id`,
+                    `variant_id`, `resource_id`, `location_id`, `customer_id`, `customer_name`,
+                    `customer_email`, `starts_at`, `ends_at`, `seats`, `source`, `currency`, `price`,
+                    `deposit_amount`, `amount_paid`, `order_id`, `order_item_id`, `sale_id`,
+                    `reschedule_count`, `confirmed_at`, `checked_in_at`, `completed_at`, `closed_at` and
+                    `created_at`. Amounts are in major units (60.00). A booking made with a test key
+                    fires in the sandbox environment.
+
                     **Content & collections:** `collection.created`, `collection.updated`
                     (a product collection was added, its homepage placement / banner changed, **or
                     its membership changed** — products added, removed, or re-ordered). A membership
@@ -42343,6 +43155,10 @@ paths:
                     - order.disputed
                     - order.dispute_updated
                     - order.dispute_closed
+                    - booking.created
+                    - booking.updated
+                    - booking.cancelled
+                    - booking.completed
       responses:
         '200':
           description: Test delivery attempted
@@ -42570,21 +43386,15 @@ paths:
         - Webhooks
       summary: Retry a webhook event
       description: |
-        Manually re-delivers the event to all enabled endpoints of the same
-        environment that are subscribed to its event type. Each re-delivery is
-        recorded as a new attempt in the delivery log. An event from the other
-        environment than the calling key returns `404`.
+        Queues a re-delivery of the event to every enabled endpoint of the same environment that is
+        subscribed to its event type, and answers `202` at once; the deliveries are sent in the
+        background and do not hold the request. Each re-delivery is recorded as a new attempt in the
+        delivery log, where its outcome appears (`GET /v1/webhook_events/{id}`). An endpoint whose
+        delivery is already due is not queued a second time, so sending the request again is safe.
+        An event from the other environment than the calling key returns `404`.
       security:
         - BearerAuth: []
       parameters:
-        - name: offset
-          in: query
-          required: false
-          schema:
-            type: integer
-            minimum: 0
-            default: 0
-          description: Position of the first subscribed endpoint to retry. A retry reaches a bounded number of endpoints per call; send the response's next_offset to continue.
         - name: id
           in: path
           required: true
@@ -42592,8 +43402,8 @@ paths:
             type: string
           description: Event ID
       responses:
-        '200':
-          description: Retry initiated
+        '202':
+          description: Retry accepted; the deliveries are queued.
           headers:
             Tybrite-Environment:
               $ref: '#/components/headers/TybriteEnvironment'
@@ -42601,36 +43411,33 @@ paths:
             application/json:
               schema:
                 type: object
+                required:
+                  - event_id
+                  - status
                 properties:
                   event_id:
                     type: string
-                  retried:
+                  status:
+                    type: string
+                    enum:
+                      - accepted
+                  queued:
                     type: integer
-                    description: Number of endpoints retried
-                  results:
-                    type: array
-                    items:
-                      type: object
-                      properties:
-                        endpoint_id:
-                          type: string
-                          format: uuid
-                        success:
-                          type: boolean
-                        status_code:
-                          type:
-                            - integer
-                            - 'null'
+                    description: Number of endpoints queued.
+                  total_endpoints:
+                    type: integer
+                    description: Number of enabled endpoints subscribed to the event type.
+                  next_offset:
+                    type:
+                      - integer
+                      - 'null'
+                    description: Always `null`; a single request queues every subscribed endpoint.
               example:
                 event_id: evt_1781955476025_lp1jafe
-                retried: 2
-                results:
-                  - endpoint_id: 2b755d69-7627-40b3-b0b6-4458e23d64bc
-                    success: true
-                    status_code: 200
-                  - endpoint_id: 58da9a58-6ac3-49ce-9150-0350519141b1
-                    success: true
-                    status_code: 200
+                status: accepted
+                queued: 2
+                total_endpoints: 2
+                next_offset: null
         '400':
           $ref: '#/components/responses/BadRequestError'
         '401':
@@ -42656,9 +43463,14 @@ paths:
         **JSON, XML, or CSV** — declare the format with the `Content-Type` header
         (`application/json`, `application/xml`, `text/csv`) or the `?format=` query parameter.
 
-        **Batch size.** A request carries at most **12 products**; a larger batch is rejected with
-        `400` rather than applied in part. Send a large catalog as a sequence of batches, or
-        configure a scheduled feed pull, which is built for whole-catalog sync.
+        **Batch size.** A request of up to **12 products** is processed before the response and
+        answers `200` with the result (or `422` when every row fails). A request of **13 to 1,000
+        products** is accepted and answers `202` with a `job_id`: the products are processed in the
+        background, and `GET /v1/ingest/jobs/{id}` reports progress and the result. A request above
+        1,000 products is rejected with `400` rather than applied in part. One product can carry at
+        most 12 variants (rows that share a `product_group`). A dry run (`dry_run=true`) takes at most
+        12 products. A store can have a limited number of accepted pushes in progress at once; past
+        it a request answers `429` with `too_many_active_jobs` and a `Retry-After` header.
 
         **Upsert by SKU.** A product whose `sku` already exists in your store is **updated**;
         a new `sku` is **created**. Pass `?strategy=create_only` to skip existing SKUs instead
@@ -42690,7 +43502,7 @@ paths:
 
         **Required headers** (same signing scheme as orders and payments):
         - `Idempotency-Key` — a unique key per batch; retrying with the same key returns the
-          original result instead of re-processing.
+          original result (for an accepted batch, the same `202` and `job_id`) instead of re-processing.
         - `X-Timestamp` — unix time in seconds, within 5 minutes of server time.
         - `X-Signature` — base64 HMAC-SHA256 of `` `${X-Timestamp}.${raw_body}` `` signed with
           your store's signing secret (the Integrations page, Developer section).
@@ -42781,7 +43593,7 @@ paths:
                   products:
                     - sku: LAMP-01
                       name: Aurora LED Desk Lamp
-                      category: Home
+                      category: Lighting
                       brand: Lumio
                       price: 36.9
                       cost_price: 17.2
@@ -42791,14 +43603,14 @@ paths:
                       product_group: TEE-CLASSIC
                       name: Classic Cotton Tee
                       variant_name: Black / S
-                      category: Apparel
+                      category: Men's Clothing
                       price: 22
                       stock: 30
                     - sku: TEE-BLK-M
                       product_group: TEE-CLASSIC
                       name: Classic Cotton Tee
                       variant_name: Black / M
-                      category: Apparel
+                      category: Men's Clothing
                       price: 22
                       stock: 25
           text/csv:
@@ -42806,8 +43618,8 @@ paths:
               type: string
             example: |
               sku,product_group,name,category,brand,variant_name,price,cost_price,stock,threshold
-              LAMP-01,,Aurora LED Desk Lamp,Home,Lumio,,36.9,17.2,40,5
-              TEE-BLK-S,TEE-CLASSIC,Classic Cotton Tee,Apparel,,Black / S,22.0,8.4,30,5
+              LAMP-01,,Aurora LED Desk Lamp,Lighting,Lumio,,36.9,17.2,40,5
+              TEE-BLK-S,TEE-CLASSIC,Classic Cotton Tee,Men's Clothing,,Black / S,22.0,8.4,30,5
           application/xml:
             schema:
               type: string
@@ -42833,16 +43645,34 @@ paths:
                 format: json
                 strategy: upsert_by_sku
                 summary:
-                  rows_total: 15
-                  rows_created: 9
+                  rows_total: 12
+                  rows_created: 8
                   rows_updated: 1
                   rows_skipped: 1
-                  rows_failed: 4
+                  rows_failed: 2
                 errors:
                   - row: 3
                     sku: TEE-RED-S
                     field: price
                     reason: price must be a positive number
+        '202':
+          description: |
+            The batch has more than 12 products. It is accepted and processed in the background; the
+            response carries the `job_id` to read its outcome from `GET /v1/ingest/jobs/{id}` (`status_url`
+            names it). Sending the same request again with the same `Idempotency-Key` returns this same
+            response and never processes the batch twice. Rows that fail validation are reported on the
+            job, as they are in a synchronous response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IngestAccepted'
+              example:
+                status: accepted
+                job_id: 6f1d1b5e-3c1a-4e0a-9d61-2b8f6a1c7e90
+                format: json
+                strategy: upsert_by_sku
+                rows_total: 240
+                status_url: /v1/ingest/jobs/6f1d1b5e-3c1a-4e0a-9d61-2b8f6a1c7e90
         '400':
           $ref: '#/components/responses/BadRequestError'
         '401':
@@ -42881,7 +43711,110 @@ paths:
               schema:
                 $ref: '#/components/schemas/IngestResult'
         '429':
+          description: The ingestion rate limit was reached, or the store already has the maximum number of accepted pushes in progress (`too_many_active_jobs`; wait for one to finish and send the batch again).
+          headers:
+            Retry-After:
+              description: Seconds to wait before sending the batch again.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /v1/ingest/jobs/{id}:
+    get:
+      operationId: getIngestJob
+      tags:
+        - Ingestion
+      summary: Get an accepted product push
+      description: |
+        Returns the progress and result of a push that `POST /v1/ingest/products` accepted with `202`.
+        Requires a secret key and a request signature, as the push does; the signature is computed over
+        `` `${X-Timestamp}.` `` because a read has no body.
+
+        `status` is `accepted` (queued, nothing processed yet), `running`, then the final `success` (no
+        failures), `partial` (some rows failed, the rest applied) or `failed` (every row failed). While the job
+        runs, `summary.rows_processed` counts the rows finished so far and the other counts cover them. `errors`
+        lists the rejected rows (position, SKU, field, reason) up to 200; `errors_truncated` is `true` when more
+        exist. A job is kept for 30 days after it completes.
+
+        A job of another store, or one made with a test key read with a live key (or the reverse), answers `404`.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The `job_id` of the `202` response.
+          schema:
+            type: string
+            format: uuid
+        - name: X-Timestamp
+          in: header
+          required: true
+          description: Unix timestamp in seconds (current time), within 5 minutes of server time.
+          schema:
+            type: integer
+          example: 1771523993
+        - name: X-Signature
+          in: header
+          required: true
+          description: Base64-encoded HMAC-SHA256 of `` `${X-Timestamp}.` `` (an empty body), signed with your store's signing secret.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The job's current state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IngestJob'
+              example:
+                job_id: 6f1d1b5e-3c1a-4e0a-9d61-2b8f6a1c7e90
+                status: running
+                format: json
+                strategy: upsert_by_sku
+                created_at: '2026-12-21T10:30:00Z'
+                started_at: '2026-12-21T10:30:02Z'
+                completed_at: null
+                summary:
+                  rows_total: 240
+                  rows_processed: 96
+                  rows_created: 90
+                  rows_updated: 4
+                  rows_skipped: 0
+                  rows_failed: 2
+                errors:
+                  - row: 17
+                    sku: TEE-RED-S
+                    field: price
+                    reason: price must be a positive number
+                errors_truncated: false
+                warnings: []
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          description: Missing/invalid secret key, or a missing/invalid request signature.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '402':
+          $ref: '#/components/responses/SubscriptionExpiredError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          description: No such job for this store and environment.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
           $ref: '#/components/responses/RateLimitError'
+        '500':
+          $ref: '#/components/responses/ServerError'
   /v1/ingest/sample:
     get:
       operationId: getIngestSample
@@ -42921,7 +43854,7 @@ paths:
                   - sku: SAMPLE-LAMP-01
                     name: Aurora LED Desk Lamp
                     description: Dimmable desk lamp with USB-C.
-                    category: Home
+                    category: Lighting
                     brand: Lumio
                     price: 36.9
                     cost_price: 17.2
@@ -42933,7 +43866,7 @@ paths:
                     product_group: SAMPLE-TEE
                     name: Classic Cotton Tee
                     variant_name: Black / S
-                    category: Apparel
+                    category: Men's Clothing
                     brand: Northwind
                     price: 22
                     cost_price: 8.4
@@ -42943,7 +43876,7 @@ paths:
                     product_group: SAMPLE-TEE
                     name: Classic Cotton Tee
                     variant_name: Black / M
-                    category: Apparel
+                    category: Men's Clothing
                     brand: Northwind
                     price: 22
                     cost_price: 8.4
@@ -42954,9 +43887,9 @@ paths:
                 type: string
               example: |
                 sku,product_group,name,description,category,brand,variant_name,price,cost_price,stock,threshold,barcode,barcode_type
-                SAMPLE-LAMP-01,,Aurora LED Desk Lamp,Dimmable desk lamp with USB-C.,Home,Lumio,,36.9,17.2,40,5,0850000100017,EAN13
-                SAMPLE-TEE-BLK-S,SAMPLE-TEE,Classic Cotton Tee,,Apparel,Northwind,Black / S,22,8.4,30,5,,
-                SAMPLE-TEE-BLK-M,SAMPLE-TEE,Classic Cotton Tee,,Apparel,Northwind,Black / M,22,8.4,25,5,,
+                SAMPLE-LAMP-01,,Aurora LED Desk Lamp,Dimmable desk lamp with USB-C.,Lighting,Lumio,,36.9,17.2,40,5,0850000100017,EAN13
+                SAMPLE-TEE-BLK-S,SAMPLE-TEE,Classic Cotton Tee,,Men's Clothing,Northwind,Black / S,22,8.4,30,5,,
+                SAMPLE-TEE-BLK-M,SAMPLE-TEE,Classic Cotton Tee,,Men's Clothing,Northwind,Black / M,22,8.4,25,5,,
             application/xml:
               schema:
                 type: string
@@ -42987,7 +43920,7 @@ paths:
         request, the delivery types a store offers cannot be checked, so the response says
         `delivery_types_checked: false`; a dry run with a key (`dry_run=true` on the real endpoint) checks them. **No API key
         required**, so you can perfect your feed format before integrating. Accepts JSON, XML,
-        or CSV like the real endpoint. Rate-limited to 60 requests/hour per IP.
+        or CSV like the real endpoint. Accepts up to the same number of products as a real import (1,000 by default); more answers `400 invalid_request`. Only the structure of each row is checked, so the test is quick at any size. Rate-limited to 60 requests/hour per IP.
       parameters:
         - name: format
           in: query
@@ -45390,10 +46323,33 @@ paths:
         30-day cleanup. Your **live** data and your store configuration are never touched.
 
         **Requires a secret test key** (`tybrite_sk_test_*`). Publishable keys and live keys are
-        rejected. Returns `204 No Content` on success. `DELETE /v1/sandbox/data` does the same thing.
+        rejected. The data is gone when the response arrives. Returns `204 No Content` when the reset is
+        complete, or `202` when many products had holds on their stock and the last of those holds are still
+        being cleared; `holds_remaining` counts them, and they clear within seconds (a hold that is not cleared
+        expires on its own within 30 seconds). `DELETE /v1/sandbox/data` does the same thing.
       security:
         - BearerAuth: []
       responses:
+        '202':
+          description: Sandbox data wiped; the stock holds of the products in `holds_remaining` are still being cleared.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - status
+                  - holds_remaining
+                properties:
+                  status:
+                    type: string
+                    enum:
+                      - accepted
+                  holds_remaining:
+                    type: integer
+                    description: Products whose stock holds are still being cleared.
+                example:
+                  status: accepted
+                  holds_remaining: 140
         '204':
           description: Sandbox data wiped.
         '401':
@@ -45414,10 +46370,31 @@ paths:
       summary: Reset your sandbox data (alias)
       description: |
         Alias of `POST /v1/sandbox/reset` — wipes all of your store's sandbox test data immediately.
-        Requires a secret test key (`tybrite_sk_test_*`). Returns `204 No Content`.
+        Requires a secret test key (`tybrite_sk_test_*`). Returns `204 No Content`, or `202` with
+        `holds_remaining` as `POST /v1/sandbox/reset` does.
       security:
         - BearerAuth: []
       responses:
+        '202':
+          description: Sandbox data wiped; the stock holds of the products in `holds_remaining` are still being cleared.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - status
+                  - holds_remaining
+                properties:
+                  status:
+                    type: string
+                    enum:
+                      - accepted
+                  holds_remaining:
+                    type: integer
+                    description: Products whose stock holds are still being cleared.
+                example:
+                  status: accepted
+                  holds_remaining: 140
         '204':
           description: Sandbox data wiped.
         '401':
@@ -45524,10 +46501,12 @@ paths:
         - Sandbox
       summary: Replay a sandbox webhook event
       description: |
-        Re-sends a previously-recorded **sandbox** webhook event to your matching, enabled
-        webhook endpoints, ten per call (page through them with `offset` and `next_offset`). So you can re-test your handler without recreating the underlying order,
-        customer, etc. A replay with no enabled or subscribed endpoint returns 400. Identify the event either by `event_id`, or by `type` to replay the most
-        recent sandbox event of that type for your store. The original event is unchanged.
+        Queues a re-send of a previously-recorded **sandbox** webhook event to your matching, enabled
+        webhook endpoints and answers `202` at once; the deliveries are sent in the background. So you
+        can re-test your handler without recreating the underlying order, customer, etc., and read each
+        delivery's outcome in the event's delivery log (`GET /v1/webhook_events/{id}`). A replay with no
+        enabled or subscribed endpoint returns 400. Identify the event either by `event_id`, or by `type`
+        to replay the most recent sandbox event of that type for your store. The original event is unchanged.
 
         Requires a secret test key (`tybrite_sk_test_*`).
       security:
@@ -45545,13 +46524,9 @@ paths:
                 type:
                   type: string
                   description: Replay the most recent sandbox event of this type (e.g. `order.created`). Provide this or `event_id`.
-                offset:
-                  type: integer
-                  minimum: 0
-                  description: Where to continue when an event has more than 10 subscribed endpoints; use the `next_offset` of the previous response. Defaults to 0.
       responses:
-        '200':
-          description: Replay delivered to one page of up to 10 endpoints (per-endpoint results returned). When `next_offset` is not null, send the same request with `offset` set to it to reach the next page.
+        '202':
+          description: Replay accepted; the deliveries are queued.
           content:
             application/json:
               schema:
@@ -45559,16 +46534,19 @@ paths:
                 required:
                   - replayed_event_id
                   - event_id
-                  - retried
-                  - results
+                  - status
                 properties:
                   replayed_event_id:
                     type: string
                   event_id:
                     type: string
-                  retried:
+                  status:
+                    type: string
+                    enum:
+                      - accepted
+                  queued:
                     type: integer
-                    description: Number of endpoints delivered to in this page (at most 10).
+                    description: Number of endpoints queued.
                   total_endpoints:
                     type: integer
                     description: Number of enabled endpoints subscribed to the event.
@@ -45576,35 +46554,14 @@ paths:
                     type:
                       - integer
                       - 'null'
-                    description: The `offset` for the next page, or null when every endpoint has been reached.
-                  results:
-                    type: array
-                    items:
-                      type: object
-                      required:
-                        - endpoint_id
-                        - success
-                        - status_code
-                      properties:
-                        endpoint_id:
-                          type: string
-                          format: uuid
-                        success:
-                          type: boolean
-                        status_code:
-                          type:
-                            - integer
-                            - 'null'
+                    description: Always `null`; one request queues every subscribed endpoint.
               example:
                 replayed_event_id: 9c2f1a44-77bd-4e10-a3c6-1b8e5d0f7a22
                 event_id: 9c2f1a44-77bd-4e10-a3c6-1b8e5d0f7a22
-                retried: 1
+                status: accepted
+                queued: 1
                 total_endpoints: 1
                 next_offset: null
-                results:
-                  - endpoint_id: 3e7a9c10-45bf-4a2e-9f88-6d2c1b4e0a35
-                    success: true
-                    status_code: 200
         '400':
           $ref: '#/components/responses/BadRequestError'
         '401':
@@ -48405,6 +49362,20 @@ components:
           type: boolean
           description: Whether this is the default variant
           example: false
+        min_per_order:
+          type:
+            - integer
+            - 'null'
+          minimum: 1
+          description: The fewest units of this variant one order may hold; null means no minimum. It is the variant's own limit, or the product's when the variant sets none. A cart or order below it is refused with `400 quantity_below_minimum`.
+          example: null
+        max_per_order:
+          type:
+            - integer
+            - 'null'
+          minimum: 1
+          description: The most units of this variant one order may hold; null means no maximum. It is the variant's own limit, or the product's when the variant sets none. A cart or order above it is refused with `400 quantity_above_maximum`.
+          example: 5
         fulfilment_kind:
           type: string
           enum:
@@ -49456,6 +50427,26 @@ components:
       description: An order as listed. The list omits `items`, `status_notes` and `custom_fields`; fetch one order for those.
       allOf:
         - $ref: '#/components/schemas/Order'
+    OrderAccepted:
+      type: object
+      description: |
+        An order accepted for creation under load. The order does not exist yet; replay `POST /v1/orders` with the same
+        `Idempotency-Key` to read it once it does.
+      required:
+        - status
+        - idempotency_key
+      properties:
+        status:
+          type: string
+          enum:
+            - accepted
+          description: Always `accepted`; the order is queued, not yet created.
+        message:
+          type: string
+          description: Human-readable explanation.
+        idempotency_key:
+          type: string
+          description: The key the order is created under. Replay the create with this key to read the order.
     PaymentMethod:
       type: object
       properties:
@@ -51804,6 +52795,332 @@ components:
           format: date-time
         updated_at:
           type: string
+          format: date-time
+    ServiceSlot:
+      type: object
+      required:
+        - starts_at
+        - ends_at
+        - resource_id
+        - seats_left
+        - price
+      properties:
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+        resource_id:
+          type:
+            - string
+            - 'null'
+          format: uuid
+          description: The provider for this time; null when the service has no provider.
+        seats_left:
+          type:
+            - integer
+            - 'null'
+          description: Places left at this time for a class; null for an appointment.
+        price:
+          type:
+            - number
+            - 'null'
+          description: Price for this time and provider, in major units.
+    ServiceResource:
+      type: object
+      required:
+        - id
+        - kind
+        - name
+        - photo_url
+        - variant_ids
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          type: string
+          enum:
+            - staff
+            - room
+            - equipment
+        name:
+          type:
+            - string
+            - 'null'
+          description: The name the store shows to customers.
+        photo_url:
+          type:
+            - string
+            - 'null'
+        variant_ids:
+          type:
+            - array
+            - 'null'
+          items:
+            type: string
+            format: uuid
+          description: Options this provider delivers; null means every option.
+    BookingPlaceRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - variant_id
+        - starts_at
+      properties:
+        variant_id:
+          type: string
+          format: uuid
+        starts_at:
+          type: string
+          format: date-time
+          description: One of the open times from the availability endpoint.
+        resource_id:
+          type: string
+          format: uuid
+          description: A provider; omit to let the store choose (when the service allows it).
+        location_id:
+          type: string
+          format: uuid
+        seats:
+          type: integer
+          minimum: 1
+          maximum: 500
+          default: 1
+          description: Places, for a class.
+        customer_id:
+          type: string
+          format: uuid
+          description: The signed-in customer; requires their credential header.
+        contact:
+          type: object
+          additionalProperties: false
+          description: A guest's details; `email` is required when there is no `customer_id`.
+          properties:
+            name:
+              type: string
+              maxLength: 200
+            email:
+              type: string
+              format: email
+              maxLength: 200
+            phone:
+              type: string
+              maxLength: 200
+        customer_note:
+          type: string
+          maxLength: 1000
+        intake:
+          type: object
+          additionalProperties: true
+          description: Answers to the service's intake questions, keyed by custom field id.
+    Booking:
+      type: object
+      required:
+        - id
+        - status
+        - product_id
+        - variant_id
+        - starts_at
+        - ends_at
+        - seats
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+            - requested
+            - held
+            - confirmed
+            - checked_in
+            - completed
+            - cancelled
+            - declined
+            - no_show
+            - expired
+        product_id:
+          type: string
+          format: uuid
+        variant_id:
+          type: string
+          format: uuid
+        resource_id:
+          type:
+            - string
+            - 'null'
+          format: uuid
+        location_id:
+          type:
+            - string
+            - 'null'
+          format: uuid
+        customer_id:
+          type:
+            - string
+            - 'null'
+          format: uuid
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+        seats:
+          type: integer
+        currency:
+          type:
+            - string
+            - 'null'
+        price:
+          type:
+            - number
+            - 'null'
+          description: Price in major units.
+        deposit_amount:
+          type:
+            - number
+            - 'null'
+          description: Deposit charged at checkout, in major units.
+        amount_paid:
+          type:
+            - number
+            - 'null'
+          description: Amount paid so far, in major units.
+        hold_expires_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+          description: When a hold lapses, or a request's answer-by time.
+        reschedule_count:
+          type: integer
+        order_id:
+          type:
+            - string
+            - 'null'
+          format: uuid
+        meeting_url:
+          type:
+            - string
+            - 'null'
+        customer_note:
+          type:
+            - string
+            - 'null'
+        within_free_window:
+          type:
+            - boolean
+            - 'null'
+        fee_amount:
+          type:
+            - number
+            - 'null'
+        refund_amount:
+          type:
+            - number
+            - 'null'
+        fee_outstanding:
+          type:
+            - number
+            - 'null'
+        service_name:
+          type:
+            - string
+            - 'null'
+        option_name:
+          type:
+            - string
+            - 'null'
+        provider_name:
+          type:
+            - string
+            - 'null'
+        created_at:
+          type: string
+          format: date-time
+    CustomerPass:
+      type: object
+      required:
+        - id
+        - name
+        - sessions_total
+        - sessions_used
+        - sessions_left
+        - state
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          description: The pass product's name (and option).
+        product_id:
+          type:
+            - string
+            - 'null'
+          format: uuid
+        variant_id:
+          type:
+            - string
+            - 'null'
+          format: uuid
+        sessions_total:
+          type: integer
+          minimum: 1
+          maximum: 500
+        sessions_used:
+          type: integer
+          minimum: 0
+        sessions_left:
+          type: integer
+          minimum: 0
+        state:
+          type: string
+          enum:
+            - active
+            - used
+            - expired
+            - void
+          description: '`used`: no sessions left; `void`: ended by a refund or a return.'
+        expires_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+          description: Null when the pass does not expire.
+        price:
+          type:
+            - number
+            - 'null'
+          description: What the pass was sold for, in major units.
+        currency:
+          type:
+            - string
+            - 'null'
+        eligible_product_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+          description: Services the pass can be spent on (every option).
+        eligible_variant_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+          description: Single options the pass can be spent on.
+        order_id:
+          type:
+            - string
+            - 'null'
+          format: uuid
+        created_at:
+          type:
+            - string
+            - 'null'
           format: date-time
     ResolvedPromotionProduct:
       type: object
@@ -55917,6 +57234,55 @@ components:
             asset_ids:
               - 5b1f0a3e-8a59-4a0e-9e2c-1c2f6f1d9b10
             download_limit: 3
+        variant_sell_online:
+          type: boolean
+          description: 'Whether this variant is sold online. Optional: a new variant is sold online and an existing variant keeps its current setting when the field is omitted.'
+          example: true
+        variant_sell_in_store:
+          type: boolean
+          description: 'Whether this variant is sold in store (at the point of sale). Optional: a new variant is sold in store and an existing variant keeps its current setting when the field is omitted.'
+          example: true
+        min_per_order:
+          type: integer
+          minimum: 1
+          maximum: 100000
+          description: Fewest units of this variant a customer can buy in one order. Optional; must not exceed `max_per_order`. A row with an invalid limit is rejected.
+          example: 2
+        max_per_order:
+          type: integer
+          minimum: 1
+          maximum: 100000
+          description: Most units of this variant a customer can buy in one order. Optional; must be at least `min_per_order`. A row with an invalid limit is rejected.
+          example: 10
+        option1_name:
+          type: string
+          description: |
+            Name of the variant's first option, for example `Size`. The option columns follow the Shopify CSV shape
+            (`option1_name`, `option1_value` to `option3_name`, `option3_value`) and are stored as the variant's named options.
+            A value with no name takes the name stated by the first row of its `product_group`; a value that still has no name
+            rejects the row.
+          example: Size
+        option1_value:
+          type: string
+          description: Value of the variant's first option, for example `M`. When `variant_name` is omitted the variant is labelled from its option values, such as `M / Red`.
+          example: M
+        option2_name:
+          type: string
+          description: Name of the variant's second option.
+          example: Colour
+        option2_value:
+          type: string
+          description: Value of the variant's second option.
+          example: Red
+        option3_name:
+          type: string
+          description: Name of the variant's third option.
+        option3_value:
+          type: string
+          description: Value of the variant's third option.
+        is_online_enabled:
+          type: boolean
+          description: Whether the product is online. Optional. For a `product_group` the product takes the value of the first row that states it; later rows of the group do not change it. Per-variant availability is set with `variant_sell_online`.
     IngestSummary:
       type: object
       description: Per-batch counts.
@@ -55994,6 +57360,107 @@ components:
           description: |
             On a dry run, whether each new row's delivery type was checked against the store's delivery types and plan
             (`false` when they could not be read just now). Absent on a real run.
+    IngestAccepted:
+      type: object
+      description: A product push above 12 products, accepted for background processing.
+      required:
+        - status
+        - job_id
+      properties:
+        status:
+          type: string
+          enum:
+            - accepted
+        job_id:
+          type: string
+          format: uuid
+          description: Read the outcome from `GET /v1/ingest/jobs/{id}`.
+        format:
+          type: string
+          enum:
+            - json
+            - xml
+            - csv
+        strategy:
+          type: string
+          enum:
+            - upsert_by_sku
+            - create_only
+        rows_total:
+          type: integer
+          description: Products in the request.
+        status_url:
+          type: string
+          description: The path that returns the job.
+    IngestJobSummary:
+      description: Counts for a push job. `rows_processed` is the number of rows finished so far (equal to `rows_total` once the job completes).
+      allOf:
+        - $ref: '#/components/schemas/IngestSummary'
+        - type: object
+          properties:
+            rows_processed:
+              type: integer
+    IngestJob:
+      type: object
+      description: The progress and result of an accepted product push.
+      required:
+        - job_id
+        - status
+        - summary
+      properties:
+        job_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+            - accepted
+            - running
+            - success
+            - partial
+            - failed
+          description: |
+            `accepted` (queued), `running`, then the final `success` (no failures), `partial` (some rows failed, the rest
+            applied) or `failed` (every row failed).
+        format:
+          type: string
+          enum:
+            - json
+            - xml
+            - csv
+        strategy:
+          type: string
+          enum:
+            - upsert_by_sku
+            - create_only
+        created_at:
+          type: string
+          format: date-time
+        started_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        completed_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        summary:
+          $ref: '#/components/schemas/IngestJobSummary'
+        errors:
+          type: array
+          description: Rejected rows, up to 200.
+          items:
+            $ref: '#/components/schemas/IngestRowError'
+        errors_truncated:
+          type: boolean
+          description: '`true` when more than 200 rows were rejected.'
+        warnings:
+          type: array
+          description: Rows that were written but are not offered for sale yet, each with the reason. Up to 200.
+          items:
+            $ref: '#/components/schemas/IngestRowError'
     FeedProduct:
       type: object
       description: |
@@ -57858,6 +59325,30 @@ components:
         minimum: 1
       example: 2
   parameters:
+    CustomerAuthToken:
+      name: x-auth-token
+      in: header
+      required: false
+      description: Customer session access_token from /v1/auth/login or /v1/auth/verify-otp. Provide exactly one of `x-auth-token`, `x-external-auth`, or `x-idp-token` whenever `customer_id` is sent.
+      schema:
+        type: string
+    CustomerExternalAuth:
+      name: x-external-auth
+      in: header
+      required: false
+      description: |
+        Bring-your-own-auth assertion for stores that manage authentication in an external identity provider. Format:
+        `<base64url(JSON)>.<base64url(HMAC-SHA256(JSON))>` where the JSON is `{ "external_id": "...", "iat": <unix>, "exp": <unix> }`
+        and the HMAC is keyed on the store's signing secret. Claim lifetime capped at 300 seconds.
+      schema:
+        type: string
+    CustomerIdpToken:
+      name: x-idp-token
+      in: header
+      required: false
+      description: A raw token from the store's own identity provider, verified by the store's configured Auth verifier (fail-closed).
+      schema:
+        type: string
     MarketplaceShopperToken:
       name: x-auth-token
       in: header

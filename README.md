@@ -21,10 +21,10 @@ Published at **[docs.tybritelabs.com](https://docs.tybritelabs.com)**.
 ## The API
 
 <!-- api-counts:start -->
-**285 operations across 249 paths**, grouped into 35 services. The full specification is
+**295 operations across 259 paths**, grouped into 36 services. The full specification is
 [`openapi.yaml`](./openapi.yaml) in this repository, and the reference is generated from it.
 
-**Commerce core** — Products (11), Taxonomy (4), Pricing (3), Cart & Wishlist (13), Orders (5), Customers (25), Payments (3), Shipping (3), Promotions (6), Campaigns (2), Gift Cards (2), Tax (1)
+**Commerce core** — Products (11), Taxonomy (4), Pricing (3), Cart & Wishlist (13), Orders (5), Bookings (9), Customers (25), Payments (3), Shipping (3), Promotions (6), Campaigns (2), Gift Cards (2), Tax (1)
 
 **Discovery** — Search (3), Recommendations (1), Discovery (3), Events (1), Analytics (1)
 
@@ -34,7 +34,7 @@ Published at **[docs.tybritelabs.com](https://docs.tybritelabs.com)**.
 
 **Selling models** — Marketplace (27), B2B wholesale (14)
 
-**Platform and integration** — Authentication (13), Webhooks (9), Ingestion (3), Feeds (5), GC Connect (6), Storefront Studio (12), CMS (10), Sandbox (13), System (3), Store profile (3), Agency signup (3)
+**Platform and integration** — Authentication (13), Webhooks (9), Ingestion (4), Feeds (5), GC Connect (6), Storefront Studio (12), CMS (10), Sandbox (13), System (3), Store profile (3), Agency signup (3)
 
 Every operation is reachable through the SDK as `client.<service>.<method>`.
 <!-- api-counts:end -->
