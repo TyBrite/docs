@@ -132,10 +132,36 @@ if (data.eligible) {
     "basis": "merchant_policy",
     "statutory_days": null,
     "exempt_items": [],
-    "message": null
+    "message": null,
+    "rules": {
+      "reasons": [
+        { "code": "damaged", "label": "It arrived damaged" },
+        { "code": "wrong_size", "label": "It does not fit" }
+      ],
+      "outcomes": ["refund", "store_credit", "exchange"],
+      "photos_required_when_damaged": true,
+      "postage_paid_by": "store",
+      "store_credit_first": false,
+      "store_credit_bonus_percent": 0
+    }
   }
 }
 ```
+
+### What the store asks for
+
+`rules` holds what a return form needs. It is `null` for a marketplace order.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `reasons` | `{ code, label }[]` | The reasons the store offers, in its own words. Send `code` as `reason_code`. |
+| `outcomes` | `string[]` | What the customer can ask for: `refund`, `store_credit`, `exchange`. |
+| `photos_required_when_damaged` | `boolean` | Whether a damaged or defective item needs at least one photo in `items[].media`. |
+| `postage_paid_by` | `'customer' \| 'store'` | Who pays to send the items back. |
+| `store_credit_first` | `boolean` | Whether the store prefers store credit to be offered before a refund. |
+| `store_credit_bonus_percent` | `number` | The extra credit for a customer who chooses store credit, as a percentage. `0` when there is none. |
+
+While the statutory right of withdrawal is open, a refund is always accepted and no photo is required.
 
 ### Statutory right of withdrawal
 
@@ -227,7 +253,7 @@ const { data: lodged } = await client.returns.createReturn({
 | `xAuthToken` | `string` | One of these | Customer session token from `POST /v1/auth/login` or `POST /v1/auth/verify-otp`. |
 | `xExternalAuth` | `string` | One of these | Bring-your-own-auth assertion identifying the customer. Provide this or `xAuthToken`. |
 | `requestBody.order_id` | `string` | Yes | UUID of the customer's online order the return is for. |
-| `requestBody.reason_code` | reason enum | Yes | One of the codes from `listReturnReasons`. |
+| `requestBody.reason_code` | reason enum | Yes | A code from `rules.reasons` on `checkReturnEligibility`, or from `listReturnReasons`. A store's own reasons have codes that start with `own_`; a return with one of them is stored with `reason_code` `other` and the reason's name in `reason_description`. |
 | `requestBody.reason_description` | `string` | Conditional | Free-text explanation. **Required only when `reason_code` is `other`**; optional otherwise. |
 | `requestBody.return_type` | `'full_refund' \| 'partial_refund' \| 'exchange' \| 'store_credit'` | No | Resolution requested. Default: `full_refund`. |
 | `requestBody.items` | array | Yes | The order lines being returned (at least one). |

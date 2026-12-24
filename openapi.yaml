@@ -5791,7 +5791,7 @@ paths:
             Creating an order as already paid also checks the payment: the verified payment belongs to another order, is in another currency, or its `payment_reference` is already attached to another order of the store (`payment_order_mismatch`, `payment_currency_mismatch`, `payment_reference_in_use`). No order is created. The payment method must also be in the mode of the key's environment: a live order is never marked paid by a payment made on test credentials (`provider_not_live`), and a sandbox order is never checked against live credentials (`provider_not_test_mode`).
             A `subscribe_save` order without a `customer_id` is refused with `account_required`: a subscription needs a signed-in shopper, so have the shopper sign in or create an account and send their `customer_id`. A free order (`total_amount` 0) without a signed-in shopper is refused the same way.
             An event ticket that cannot be bought is refused with `ticket_sale_closed` (sales not open or closed), `ticket_event_ended`, or `insufficient_stock` (the ticket type is sold out or the venue is full); `not_available` marks an item the store can no longer sell. A gift card that has less available than the order needs, because another checkout is using it, is refused with `gift_card_unavailable`; the card is held for an order until it is paid or closed unpaid. A campaign whose budget no longer covers the order's discount, because other open orders have reserved it, is refused with `campaign_budget_exhausted`; re-price the cart and send the order again.
-            A store that has chosen not to take orders while it is closed refuses an order placed outside its opening hours with `store_closed`. For a pickup order the hours are those of the pickup location. `details.next_open_time` is when the store next opens (a timestamp with the store's UTC offset, looking up to 14 days ahead), or null when there is none. No order is created and nothing is held.
+            A store that has chosen not to take orders while it is closed refuses an order placed outside its opening hours with `store_closed`. A store that refuses orders while its online store is switched off answers with the same code. For a pickup order the hours are those of the pickup location. `details.next_open_time` is when the store next opens (a timestamp with the store's UTC offset, looking up to 14 days ahead), or null when there is none. No order is created and nothing is held.
             A line with a `booking_hold_id` is refused when the held time has expired (`booking_hold_expired`), is already on another order (`booking_hold_in_use`), can no longer be kept (`booking_hold_unavailable`), or the store has stopped taking bookings (`bookings_off`). No order is created.
           content:
             application/json:
@@ -6093,6 +6093,8 @@ paths:
           `delivered`). `cancelled` is available until the order ships, and only while the order is
           unpaid: a `paid` order is refused with `409 refund_required` until it is refunded.
           `cancelled` and `delivered` are final, and a cancelled order cannot be marked paid.
+        - An order that its marketplace sends moves only with the marketplace: a change of
+          `order_status` from the seller's key is refused with `409 marketplace_fulfilled`.
         - Sending a field with the value it already has is not a transition: the request succeeds
           and nothing is repeated. Any other move is refused with `409 invalid_transition`.
         - A status change applies only if the order is still in the state it was in when the
@@ -6321,7 +6323,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFoundError'
         '409':
-          description: The requested status change is not allowed from the order's current state (`invalid_transition`), or the order is paid and must be refunded before it is cancelled (`refund_required`), or the order changed while the request was being applied (`order_changed`), or the `Idempotency-Key` was already used with a different request body or for a different order (`idempotency_key_reused`), or the verified payment belongs to another order, is in another currency or is already attached to another order (`payment_order_mismatch`, `payment_currency_mismatch`, `payment_reference_in_use`), or the payment method is in the other mode from the key's environment (`provider_not_live` for a live order on test credentials, `provider_not_test_mode` for a sandbox order on live credentials), or `shipping_metadata` tries to set purchased-label details (`shipping_label_locked`). The order is left as it was.
+          description: The requested status change is not allowed from the order's current state (`invalid_transition`), or the order is paid and must be refunded before it is cancelled (`refund_required`), or the order changed while the request was being applied (`order_changed`), or the `Idempotency-Key` was already used with a different request body or for a different order (`idempotency_key_reused`), or the verified payment belongs to another order, is in another currency or is already attached to another order (`payment_order_mismatch`, `payment_currency_mismatch`, `payment_reference_in_use`), or the payment method is in the other mode from the key's environment (`provider_not_live` for a live order on test credentials, `provider_not_test_mode` for a sandbox order on live credentials), or `shipping_metadata` tries to set purchased-label details (`shipping_label_locked`), or the order is sent by the marketplace it was bought in, which alone changes its status (`marketplace_fulfilled`). The order is left as it was.
           content:
             application/json:
               schema:
@@ -6970,7 +6972,7 @@ paths:
                       amount:
                         type: number
                         format: float
-                        description: 'Amount in major currency units, as for every other amount in the API. When you open the Paystack widget, pass the widget its own unit: multiply by the currency''s subdivision (100 for NGN, GHS, ZAR, KES and USD; 1 for a currency with no subdivision such as XOF or RWF).'
+                        description: 'Amount in major currency units, as for every other amount in the API. When you open the Paystack widget, pass the widget its own unit: multiply by 100 for every currency, including one with no subdivision such as XOF (100 XOF is passed as 10000).'
                         example: 50000
                       currency:
                         type: string
@@ -9931,7 +9933,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFoundError'
         '409':
-          description: The marketplace has not finished connecting its payment account, so it cannot take payment yet (`provider_not_live`); or the `Idempotency-Key` was already used with a different body (`idempotency_conflict`), names a checkout still being processed (`idempotency_in_progress`), or names a checkout that did not complete (`idempotency_failed` — retry with a new key).
+          description: The marketplace has not finished connecting its payment account, so it cannot take payment yet (`provider_not_live`); or the `Idempotency-Key` was already used with a different body (`idempotency_conflict`), names a checkout still being processed (`idempotency_in_progress`), or names a checkout that did not complete (`idempotency_failed` — retry with a new key); or a seller in the basket is not taking orders (`store_closed`, with the sellers in `details.merchant_store_ids`). Nothing is held or charged.
           headers:
             Tybrite-Environment:
               $ref: '#/components/headers/TybriteEnvironment'
@@ -10139,7 +10141,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFoundError'
         '409':
-          description: The marketplace has not finished connecting its payment account (`provider_not_live`), or a gift card has less available than the basket needs because another checkout is using it (`gift_card_unavailable`).
+          description: The marketplace has not finished connecting its payment account, or a live key names a marketplace whose payment account is a test one (`provider_not_live`), or a sandbox key names one that takes live payments (`provider_not_test_mode`), or a gift card has less available than the basket needs because another checkout is using it (`gift_card_unavailable`), or a seller in the basket is not taking orders (`store_closed`, with the sellers in `details.merchant_store_ids`).
           headers:
             Tybrite-Environment:
               $ref: '#/components/headers/TybriteEnvironment'
@@ -19867,6 +19869,32 @@ paths:
                     enum:
                       - production
                       - sandbox
+              example:
+                data:
+                  turn:
+                    seq: 2
+                    role: assistant
+                    text: Here are three that fit.
+                    at: '2026-11-08T09:37:02.410022+00:00'
+                    results:
+                      - product_id: 0c6b1f9a-3d2e-4b7a-8e5f-1a2b3c4d5e6f
+                        variant_id: 7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d
+                        name: Heavyweight Hoodie, Black
+                        price: 49.5
+                        list_price: 60
+                        currency: USD
+                        thumbnail_url: https://cdn.example.com/p/hoodie-black.webp
+                        in_stock: true
+                    unresolved:
+                      - for my brother
+                    draft_id: null
+                  turn_count: 2
+                evidence:
+                  - source: agent
+                    field: conversations
+                computed_at: '2026-11-08T09:37:02.488Z'
+                currency: null
+                environment: production
         '201':
           description: The turn was saved
           headers:
@@ -26843,6 +26871,21 @@ paths:
                 properties:
                   customer:
                     $ref: '#/components/schemas/Customer'
+              example:
+                customer:
+                  id: c9d0c92d-48e7-47d0-8c4f-706876efdd44
+                  name: John Doe
+                  email: john.doe@example.com
+                  phone: '+13105550123'
+                  status: active
+                  join_date: '2026-06-20'
+                  external_id: null
+                  marketing_consent: false
+                  sms_consent: false
+                  total_purchases: 3
+                  store_credit_balance: 0
+                  created_at: '2026-06-20T13:47:44.9279+00:00'
+                  updated_at: '2026-06-24T09:12:03.1182+00:00'
         '201':
           description: Customer created
           headers:
@@ -35545,7 +35588,7 @@ paths:
             **Allowed Fields:**
             - `id`, `message_content`, `message_type`, `sender_type`, `sender_id`
             - `sender_name`, `attachments`, `metadata`, `message_status`, `read_at`
-            - `is_edited`, `is_deleted`
+            - `is_edited`, `is_deleted`, `reply_to`
             - `created_at`, `updated_at`
           example: message_content,sender_name,created_at,is_edited
       responses:
@@ -35588,6 +35631,7 @@ paths:
                     read_at: null
                     is_edited: false
                     is_deleted: false
+                    reply_to: null
                     created_at: '2026-06-20T13:48:15.256048+00:00'
                     updated_at: '2026-06-20T13:48:15.256048+00:00'
                   - id: 321ca5bd-26c8-488e-b487-5927d4d81cf3
@@ -35602,6 +35646,12 @@ paths:
                     read_at: null
                     is_edited: false
                     is_deleted: false
+                    reply_to:
+                      id: 7737377c-5f60-4cba-981a-93253053642a
+                      sender_type: customer
+                      sender_name: Jane Doe
+                      excerpt: Hi — I placed an order and wanted to check the expected delivery window.
+                      is_deleted: false
                     created_at: '2026-06-20T13:48:16.313869+00:00'
                     updated_at: '2026-06-20T13:48:16.313869+00:00'
                 pagination:
@@ -35640,6 +35690,9 @@ paths:
 
         **Body field:** the message text goes in `message`. (Note the sibling
         `editMessage` endpoint uses `message_content` instead.)
+
+        **Answering one message:** `reply_to_message_id` names the message this one answers. Reading the conversation
+        returns it on the answer as `reply_to`, with the sender and the first 200 characters.
       security:
         - BearerAuth: []
       parameters:
@@ -35685,6 +35738,14 @@ paths:
                 message:
                   type: string
                   maxLength: 5000
+                reply_to_message_id:
+                  type:
+                    - string
+                    - 'null'
+                  format: uuid
+                  description: |
+                    The message being answered. It must be in the same conversation and not deleted; anything else answers
+                    `400` with the code `reply_to_not_found`.
       responses:
         '201':
           description: Message sent
@@ -36499,6 +36560,11 @@ paths:
                         created_at:
                           type: string
                           format: date-time
+                        reply_to:
+                          description: The message this one answers, or `null` when it answers none.
+                          oneOf:
+                            - $ref: '#/components/schemas/MessageQuote'
+                            - type: 'null'
               example:
                 thread:
                   subject: Question about my order
@@ -36511,11 +36577,18 @@ paths:
                     sender_name: Alex
                     message: Where is my parcel?
                     created_at: '2026-11-02T09:15:00Z'
+                    reply_to: null
                   - id: 8a1b6d14-7c3e-4f0a-b2d9-3e5f7a9c1b22
                     from: store
                     sender_name: Acme Support
                     message: It left our warehouse today.
                     created_at: '2026-11-02T11:40:00Z'
+                    reply_to:
+                      id: 5f0d2f66-2a52-4e0e-9a1c-0b7d9c6e3a11
+                      sender_type: customer
+                      sender_name: Alex
+                      excerpt: Where is my parcel?
+                      is_deleted: false
         '400':
           $ref: '#/components/responses/BadRequestError'
         '401':
@@ -36566,6 +36639,14 @@ paths:
                 message:
                   type: string
                   maxLength: 5000
+                reply_to_message_id:
+                  type:
+                    - string
+                    - 'null'
+                  format: uuid
+                  description: |
+                    The message being answered. It must be in the same conversation and not deleted; anything else answers
+                    `400` with the code `reply_to_not_found`.
       responses:
         '201':
           description: Reply posted
@@ -39115,6 +39196,8 @@ paths:
                     rejection_reason: null
                     helpful_count: 12
                     verified_purchase: true
+                    reply: null
+                    replied_at: null
                     created_at: '2026-05-20T10:00:00Z'
                     updated_at: '2026-05-21T08:00:00Z'
                 pagination:
@@ -39276,6 +39359,8 @@ paths:
                   rejection_reason: null
                   helpful_count: 0
                   verified_purchase: false
+                  reply: null
+                  replied_at: null
                   created_at: '2026-06-20T13:49:21.693561+00:00'
                   updated_at: '2026-06-20T13:49:21.693561+00:00'
         '400':
@@ -39360,6 +39445,8 @@ paths:
                   rejection_reason: null
                   helpful_count: 0
                   verified_purchase: false
+                  reply: null
+                  replied_at: null
                   created_at: '2026-06-20T13:49:21.693561+00:00'
                   updated_at: '2026-06-20T13:49:21.693561+00:00'
         '400':
@@ -39726,6 +39813,11 @@ paths:
                           - string
                           - 'null'
                         description: A sentence that can be shown to the shopper when `eligible` is false. Null when eligible.
+                      rules:
+                        description: What this store asks for on a return, for drawing the return form. Null for a marketplace order. While the statutory right of withdrawal is open, a refund is always accepted and no photo is required.
+                        oneOf:
+                          - $ref: '#/components/schemas/ReturnRules'
+                          - type: 'null'
                     required:
                       - eligible
                       - basis
@@ -39740,6 +39832,20 @@ paths:
                   message: null
                   closes_at: '2026-09-18T10:24:00.000Z'
                   days_remaining: 12
+                  rules:
+                    reasons:
+                      - code: damaged
+                        label: It arrived damaged
+                      - code: wrong_size
+                        label: It does not fit
+                    outcomes:
+                      - refund
+                      - store_credit
+                      - exchange
+                    photos_required_when_damaged: true
+                    postage_paid_by: store
+                    store_credit_first: false
+                    store_credit_bonus_percent: 0
         '400':
           $ref: '#/components/responses/BadRequestError'
         '401':
@@ -40087,17 +40193,20 @@ paths:
                   description: The customer's online order the return is for.
                   example: 770a0622-0401-63f6-c938-557766551111
                 reason_code:
-                  type: string
-                  enum:
-                    - damaged
-                    - defective
-                    - wrong_item
-                    - not_as_described
-                    - wrong_size
-                    - no_longer_needed
-                    - arrived_late
-                    - other
-                  description: Why the items are being returned.
+                  anyOf:
+                    - type: string
+                      enum:
+                        - damaged
+                        - defective
+                        - wrong_item
+                        - not_as_described
+                        - wrong_size
+                        - no_longer_needed
+                        - arrived_late
+                        - other
+                    - type: string
+                      pattern: ^own_[a-z0-9]{1,20}$
+                  description: Why the items are being returned. The store's own reasons, listed under `rules.reasons` on `checkReturnEligibility`, have codes that start with `own_`. A return with one of them is stored with `reason_code` `other` and the reason's name in `reason_description`.
                   example: damaged
                 reason_description:
                   type: string
@@ -47442,6 +47551,24 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/AutomaticOffer'
+              example:
+                offers:
+                  - id: 3f1f6f0a-5a0e-4c0d-9d53-0c9a2f7b61e4
+                    title: 20% off your first year
+                    discount:
+                      type: percent
+                      percent_off: 20
+                    duration:
+                      mode: first_period
+                      periods: 1
+                    starts_at: '2026-11-20T00:00:00+00:00'
+                    ends_at: null
+                    prices:
+                      - plan: growth
+                        period: annual
+                        price: 1990
+                        discount: 398
+                        final: 1592
         '429':
           description: Too many requests from this address
           content:
@@ -47592,6 +47719,9 @@ paths:
                   session:
                     type: object
                     description: A signed-in session for the new merchant, after `provision`
+              example:
+                ok: true
+                verified: true
         '400':
           description: The request was invalid
           content:
@@ -54536,6 +54666,32 @@ components:
         updated_at:
           type: string
           format: date-time
+    MessageQuote:
+      type: object
+      description: |
+        The message another one answers, as the conversation shows it. Once the original is deleted, `is_deleted` is `true` and
+        `excerpt` is empty.
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The answered message, in the same conversation.
+        sender_type:
+          type: string
+          enum:
+            - customer
+            - store
+            - system
+        sender_name:
+          type:
+            - string
+            - 'null'
+        excerpt:
+          type: string
+          maxLength: 200
+          description: The first 200 characters of the answered message.
+        is_deleted:
+          type: boolean
     Message:
       type: object
       properties:
@@ -54589,6 +54745,11 @@ components:
           type: boolean
         is_deleted:
           type: boolean
+        reply_to:
+          description: The message this one answers, or `null` when it answers none.
+          oneOf:
+            - $ref: '#/components/schemas/MessageQuote'
+            - type: 'null'
         edited_at:
           type:
             - string
@@ -56102,6 +56263,19 @@ components:
         verified_purchase:
           type: boolean
           example: true
+        reply:
+          type:
+            - string
+            - 'null'
+          description: The store's public answer to the review, or `null` when the store has not answered.
+          example: Thank you, Jane. We are glad it arrived in time.
+        replied_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+          description: When the store answered, or `null` when it has not.
+          example: '2026-05-21T08:00:00Z'
         created_at:
           type: string
           format: date-time
@@ -56187,6 +56361,53 @@ components:
           type: string
           description: Human-readable label suitable for a storefront dropdown.
           example: Item arrived damaged
+    ReturnRules:
+      type: object
+      description: What a store asks for on a return.
+      required:
+        - reasons
+        - outcomes
+        - photos_required_when_damaged
+        - postage_paid_by
+        - store_credit_first
+        - store_credit_bonus_percent
+      properties:
+        reasons:
+          type: array
+          description: The reasons this store offers, in its own words. Send the `code` as `reason_code`.
+          items:
+            type: object
+            required:
+              - code
+              - label
+            properties:
+              code:
+                type: string
+              label:
+                type: string
+        outcomes:
+          type: array
+          description: What the customer can ask for.
+          items:
+            type: string
+            enum:
+              - refund
+              - store_credit
+              - exchange
+        photos_required_when_damaged:
+          type: boolean
+          description: Whether a damaged or defective item needs at least one photo in `media`.
+        postage_paid_by:
+          type: string
+          enum:
+            - customer
+            - store
+        store_credit_first:
+          type: boolean
+          description: Whether the store prefers store credit to be offered before a refund.
+        store_credit_bonus_percent:
+          type: number
+          description: The extra credit given to a customer who chooses store credit, as a percentage. 0 when there is none.
     ReturnItem:
       type: object
       required:
@@ -59261,7 +59482,7 @@ components:
     MarketplaceB2bConflict:
       description: |
         The request cannot go through as it stands: `checkout_blocked` or `rfq_blocked` (with `error.details.suppliers`,
-        one entry per supplier: `store_id`, `store_name`, `code`, `message`), `idempotency_conflict`, `provider_not_live`,
+        one entry per supplier: `store_id`, `store_name`, `code`, `message`), `idempotency_conflict`, `provider_not_live`, `provider_not_test_mode`,
         or a quote that cannot be accepted or declined (`quote_expired`, `currency_mismatch`, `below_min_order_value`,
         `quote_not_acceptable`, `quote_not_open`, `supplier_not_in_marketplace`).
       content:

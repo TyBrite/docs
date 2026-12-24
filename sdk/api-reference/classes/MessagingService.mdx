@@ -265,6 +265,7 @@ const { messages, pagination } = await client.messaging.getThreadMessages({
       "read_at": null,
       "is_edited": false,
       "is_deleted": false,
+      "reply_to": null,
       "created_at": "2026-06-20T11:29:02.467216+00:00",
       "updated_at": "2026-06-20T11:29:02.467216+00:00"
     }
@@ -293,6 +294,23 @@ await client.messaging.sendMessage({
 ```
 
 <Note>The caller must own the thread. Returns `201` with the newly persisted message body on success.</Note>
+
+#### Answering one message
+
+`reply_to_message_id` names the message this one answers. `getThreadMessages` returns it on the answer as `reply_to`: the sender and the first 200 characters of the original.
+
+```typescript
+await client.messaging.sendMessage({
+  xAuthToken: customerSession.access_token,
+  id: 'thread-uuid-123',
+  requestBody: {
+    message: 'Yes, the blue one please.',
+    reply_to_message_id: '33e2c744-37a9-42df-a9df-447715526a41'
+  }
+});
+```
+
+The message must be in the same conversation and not deleted; anything else returns `400 reply_to_not_found`. When the original is deleted later, `reply_to.is_deleted` is `true` and `reply_to.excerpt` is empty.
 
 ---
 
@@ -429,6 +447,8 @@ await client.messaging.replyToGuestThread({
 });
 ```
 
+`requestBody.reply_to_message_id` answers one message of the conversation, under the same rules as [`sendMessage`](#answering-one-message).
+
 ### `Thread` Structure
 | Field | Type | Description |
 | :--- | :--- | :--- |
@@ -457,6 +477,7 @@ await client.messaging.replyToGuestThread({
 | `sender_type`| `enum` | `customer`, `store`, `system`. |
 | `is_edited`| `boolean`| Whether content was changed. |
 | `is_deleted`| `boolean`| Whether message is soft-deleted. |
+| `reply_to`| `object \| null`| The message this one answers: `id`, `sender_type`, `sender_name`, `excerpt`, `is_deleted`. `null` when it answers none. |
 
 ---
 
