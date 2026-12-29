@@ -1,9 +1,9 @@
 ---
 title: "Agency Signup"
-description: "Reference for the AgencySignupService class in the Tybrite SDK: the pricing and signup calls an agency makes from its own pages."
+description: "Reference for the AgencySignupService class in the Tybrite SDK: the pricing, signup and sign-in calls an agency makes from its own pages."
 ---
 
-The `AgencySignupService` class (accessed via `client.agencySignup`) holds the calls an agency makes from its own signup and pricing pages: the plans it sells, the offers running now, and the three steps that create a merchant's store under the agency.
+The `AgencySignupService` class (accessed via `client.agencySignup`) holds the calls an agency makes from its own signup and pricing pages: the plans it sells, the offers running now, the three steps that create a merchant's store under the agency, the password reset email, and the addresses where people sign in.
 
 <Note>
   **No API key.** The agency is resolved from the `Origin` or `Referer` of the browser call, where the host maps to exactly one agency, or from the `xAgencySignupKey` header on a server-side call. A request that resolves to no agency receives the same `404 not_found` whatever the reason. A storefront does not use this service.
@@ -95,7 +95,7 @@ The three steps an agency's signup page performs, selected by `requestBody.actio
 
 1. `send` emails a six-digit code to the merchant's address.
 2. `verify` checks the code and confirms the address.
-3. `provision` creates the store with its defaults and returns a session, so the merchant lands in the admin signed in.
+3. `provision` creates the store with its defaults and returns `continue_url`, which opens the admin signed in.
 
 A body-supplied agency id is ignored. A server-side call may also pass the end user's address in `xEndUserIp`, which is accepted only together with a valid signup key. The calls are rate limited per address, per mailbox and per agency; past the limit the answer is `429`.
 
@@ -122,7 +122,7 @@ await client.agencySignup.agencyMerchantSignup({
   requestBody: { action: 'send', email: 'john.doe@example.com', password: 'a-strong-passphrase' },
 });
 
-const { store, session, checkout_intent } = await client.agencySignup.agencyMerchantSignup({
+const { store, continue_url, checkout_intent } = await client.agencySignup.agencyMerchantSignup({
   requestBody: {
     action: 'provision',
     email: 'john.doe@example.com',
@@ -143,11 +143,61 @@ const { store, session, checkout_intent } = await client.agencySignup.agencyMerc
     "store_code": "DOEGDS"
   },
   "checkout_intent": { "plan": "growth", "period": "annual" },
+  "continue_url": "https://app.youragency.com/continue#Yk3v9…",
   "session": {}
 }
 ```
 
-The `send` step answers `{ "ok": true }` and `verify` answers `{ "ok": true, "verified": true }`. `session` holds the signed-in session for the new merchant after `provision`.
+The `send` step answers `{ "ok": true }` and `verify` answers `{ "ok": true, "verified": true }`. 
+Send the merchant's browser to `continue_url`. The page there names the store and the account, and one button signs the merchant in. The address works once, for 15 minutes. It is `null` when the agency has no live address, and an account with two-step sign-in is asked for its password and code. `session` holds the signed-in session itself.
+
+### `agencyPasswordReset`
+
+Sends the password reset email, in the agency's name, when the address belongs to a merchant of the agency or to a member of its team. The answer is the same whether or not it does. The link opens on the agency's own address and works once.
+
+| Parameter | Type | Description |
+| :--- | :--- | :--- |
+| `requestBody.email` | `string` | The person's address. |
+| `xAgencySignupKey` | `string` | The agency's signup key, for a server-side call. |
+| `xEndUserIp` | `string` | The end user's address, with a valid signup key. |
+
+```typescript
+await client.agencySignup.agencyPasswordReset({
+  requestBody: { email: 'john.doe@example.com' },
+});
+```
+
+```json Response
+{ "ok": true }
+```
+
+### `agencyLinks`
+
+The agency's sign-in, password, registration and admin addresses. Reading them at run time means that connecting a domain changes nothing in the caller's code.
+
+`sign_in_url` accepts a `return_to` query parameter. After signing in, the person goes back to that address when it is `https` on one of the agency's registered domains, and to the admin otherwise. Nothing is added to the address.
+
+| Parameter | Type | Description |
+| :--- | :--- | :--- |
+| `xAgencySignupKey` | `string` | The agency's signup key, for a server-side call. |
+| `xEndUserIp` | `string` | The end user's address, with a valid signup key. |
+
+```typescript
+const links = await client.agencySignup.agencyLinks({});
+
+const signIn = new URL(links.sign_in_url);
+signIn.searchParams.set('return_to', 'https://www.youragency.com/account');
+```
+
+```json Response
+{
+  "ok": true,
+  "sign_in_url": "https://app.youragency.com/login",
+  "forgot_password_url": "https://app.youragency.com/forgot-password",
+  "register_url": "https://app.youragency.com/register/owner",
+  "admin_url": "https://app.youragency.com"
+}
+```
 
 ### Response codes
 
@@ -155,5 +205,7 @@ The `send` step answers `{ "ok": true }` and `verify` answers `{ "ok": true, "ve
 | :--- | :--- |
 | `200` | The call succeeded. |
 | `400` | The request was invalid: an unknown `action`, a missing field, or a wrong or expired code. |
+| `401`, `403` | `agencyPasswordReset`, `agencyLinks`: the call carries no signup key and no registered origin, or the key belongs to another agency. |
 | `404` | `not_found`: the request resolves to no agency, or no pricing is available for it. |
+| `409` | `agencyLinks`: the agency has no live address yet. |
 | `429` | Too many requests from this address, mailbox or agency. |

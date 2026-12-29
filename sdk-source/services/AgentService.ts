@@ -2418,7 +2418,10 @@ export class AgentService {
          */
         id: string,
         requestBody: {
-            reason_code: 'damaged' | 'defective' | 'wrong_item' | 'not_as_described' | 'wrong_size' | 'no_longer_needed' | 'arrived_late' | 'other';
+            /**
+             * Why the items are being returned. The store's reasons, its own included, are listed on the `request_return` tool of `getCapabilities`; its own have codes that start with `own_`.
+             */
+            reason_code: ('damaged' | 'defective' | 'wrong_item' | 'not_as_described' | 'wrong_size' | 'no_longer_needed' | 'arrived_late' | 'other' | string);
             /**
              * Required when `reason_code` is `other`.
              */

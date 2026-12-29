@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { HealthResponse } from '../models/HealthResponse';
+import type { PlatformStatus } from '../models/PlatformStatus';
+import type { PlatformStatusHistory } from '../models/PlatformStatusHistory';
+import type { PlatformStatusIncident } from '../models/PlatformStatusIncident';
 import type { StoreInfoResponse } from '../models/StoreInfoResponse';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import type { BaseHttpRequest } from '../core/BaseHttpRequest';
@@ -48,6 +51,134 @@ export class SystemService {
         return this.httpRequest.request({
             method: 'GET',
             url: '/v1/health',
+        });
+    }
+    /**
+     * Platform status
+     * Whether the platform works right now: the overall state, every component, open incidents and planned maintenance.
+     *
+     * Every component is checked once a minute. The answer comes from outside the platform itself, so it keeps answering during an outage.
+     * No API key is needed, and the answer may be cached for 15 seconds.
+     *
+     * On an agency's API address the answer is that agency's: components it leaves out of its status page are not listed, and its own notices are included.
+     *
+     * @returns PlatformStatus The current state.
+     * @throws ApiError
+     */
+    public getStatus(): CancelablePromise<PlatformStatus> {
+        return this.httpRequest.request({
+            method: 'GET',
+            url: '/v1/status',
+            errors: {
+                404: `Resource not found`,
+            },
+        });
+    }
+    /**
+     * Status history
+     * One entry per day, for the whole platform and for every component. Days are in UTC, oldest first.
+     * A day without checks has the status `unknown` and an `uptime` of `null`; it never counts as working. No API key is needed.
+     *
+     * @returns PlatformStatusHistory The days asked for.
+     * @throws ApiError
+     */
+    public getStatusHistory({
+        days = 90,
+    }: {
+        /**
+         * How many days, today included.
+         */
+        days?: number,
+    }): CancelablePromise<PlatformStatusHistory> {
+        return this.httpRequest.request({
+            method: 'GET',
+            url: '/v1/status/history',
+            query: {
+                'days': days,
+            },
+            errors: {
+                400: `Invalid request - malformed data or missing required fields`,
+                404: `Resource not found`,
+            },
+        });
+    }
+    /**
+     * Status incidents
+     * The last 100 incidents and planned maintenance, newest first, each with its updates. No API key is needed.
+     * `GET /v1/status/feed` gives the same as an Atom feed.
+     *
+     * @returns any The incidents.
+     * @throws ApiError
+     */
+    public listStatusIncidents(): CancelablePromise<{
+        incidents: Array<PlatformStatusIncident>;
+    }> {
+        return this.httpRequest.request({
+            method: 'GET',
+            url: '/v1/status/incidents',
+            errors: {
+                404: `Resource not found`,
+            },
+        });
+    }
+    /**
+     * Status feed
+     * Incidents and planned maintenance as an Atom feed, for feed readers and chat channels. No API key is needed.
+     * @returns string The feed.
+     * @throws ApiError
+     */
+    public getStatusFeed(): CancelablePromise<string> {
+        return this.httpRequest.request({
+            method: 'GET',
+            url: '/v1/status/feed',
+            errors: {
+                404: `Resource not found`,
+            },
+        });
+    }
+    /**
+     * Ask for status emails
+     * Sends a confirmation link to the address. Emails begin once the link was opened and confirmed, and every email carries a link that stops them.
+     * The answer is the same whether or not the address was already subscribed. No API key is needed.
+     *
+     * On an agency's API address the person joins that agency's own list, and every email carries the agency's name. The confirmation link opens the
+     * agency's status page, so the page has to be switched on; otherwise the answer is `409` with the code `status_page_off`.
+     *
+     * @returns any A confirmation link is on its way.
+     * @throws ApiError
+     */
+    public subscribeToStatus({
+        requestBody,
+    }: {
+        requestBody: {
+            email: string;
+            /**
+             * Ids of the components to hear about, from `GET /v1/status`. Empty or left out means all of them.
+             */
+            components?: Array<string>;
+        },
+    }): CancelablePromise<{
+        ok: boolean;
+        message: string;
+    }> {
+        return this.httpRequest.request({
+            method: 'POST',
+            url: '/v1/status/subscribers',
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                400: `Invalid request - malformed data or missing required fields`,
+                404: `Resource not found`,
+                409: `Conflict — the request could not be completed because it conflicts with the current state of a resource.
+                Common causes:
+                - Email already registered to another customer at this store
+                - Item already exists in wishlist
+                - Idempotency-Key reused with a different request body
+                `,
+                429: `Too many requests. Three distinct \`429\` codes: \`rate_limited\` (an abuse throttle — too many requests too fast; carries an \`X-RateLimit-Scope: abuse\` header and is NOT counted against your monthly quota), \`guest_limit_reached\` (the same per-address throttle, answered to a guest, a request with no shopper credential, whose per-address hourly budget at this store is lower than a signed-in shopper's) and \`quota_exceeded\` (your plan's monthly request allowance is reached).
+                \`guest_limit_reached\` carries \`details\`: \`scope\` is \`guest\`, \`bucket\` is \`browse\`, \`limit\` is the guest budget, \`window_seconds\` is \`3600\`, \`remaining\` is \`0\`, \`reset\` and \`retry_after\` say when the hour ends, \`signed_in_limit\` is the signed-in shopper's budget and \`sign_in_raises_limit\` is \`true\`. A storefront shows its sign-in prompt for this code. A signed-in shopper, and a guest whose budget is not lower than the signed-in one, get \`rate_limited\`.
+                On a throttle refusal (\`rate_limited\`, \`guest_limit_reached\`) \`X-RateLimit-Limit\`, \`X-RateLimit-Remaining\` and \`X-RateLimit-Reset\` describe the window that refused the request (the hour, the day or the per-address hour) and \`Retry-After\` is the time until it ends. On \`quota_exceeded\` they describe the monthly allowance.`,
+            },
         });
     }
     /**

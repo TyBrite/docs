@@ -143,7 +143,8 @@ export class OrdersService {
      * (`409 ticket_sale_closed`), an event that has ended (`409 ticket_event_ended`), more units than
      * `max_per_order` (`400 ticket_limit_exceeded`) and a sold-out ticket type or full venue
      * (`409 insufficient_stock`). `409 not_available` marks an item that can no longer be sold by the
-     * store. `items[].attendee_names` names the people on group tickets.
+     * store. `items[].attendee_names` names the people on group tickets, and `items[].attendee_emails`
+     * sends a named person their own ticket by email.
      * - **Per-order limits.** A variant can carry `min_per_order` and `max_per_order`. The quantities of
      * one variant across the order's items are summed and checked against them: above the maximum is
      * `400 quantity_above_maximum` (`details.max_per_order`), below the minimum is
@@ -351,6 +352,10 @@ export class OrdersService {
                  */
                 attendee_names?: any[] | null;
                 /**
+                 * Event tickets only, optional. The email address of each person in `attendee_names`, in the same order and with the same number of entries; an empty string where a person has none. Each address is sent an email with that person's tickets only, once the order is paid and the tickets are issued, and a reminder before the event when the store sends reminders. It carries no price, address or order link. The buyer still receives every ticket; an address equal to the buyer's is sent nothing further. An order names at most 50 different addresses, and a store sends at most 200 such emails a day for one buyer. Test-mode orders send none.
+                 */
+                attendee_emails?: any[] | null;
+                /**
                  * Services booked for a time only. The `id` of a time held for this buyer with `POST /v1/bookings/holds`, for this line's variant, with `seats` equal to the line's `quantity`. The hold belongs to the order's `customer_id`, or to the email the hold or the customer carries when it matches `customer_email`. The line is charged the booking's amount per place: the deposit when the service takes one, otherwise the full price (`unit_price`, when sent, must match it). The time stays held through the store's payment window and the booking is confirmed when the order is paid; a failed payment releases the time and a refunded order cancels the booking. The booking's questions are answered in `custom_fields`; a missing answer is refused with `400 line_field_required`. A service that takes requests rather than instant bookings cannot be bought at checkout (`400 booking_request_only`); an instant-booking service line without a hold is refused with `400 booking_hold_required`, a hold on a line that is not such a service with `400 booking_not_applicable`, and a hold for another variant or number of places with `400 booking_hold_mismatch`. A hold that is not this buyer's, this store's or this environment's answers `404 booking_hold_not_found`.
                  */
                 booking_hold_id?: string | null;
@@ -527,6 +532,14 @@ export class OrdersService {
              * Meta (Facebook & Instagram) ad click id, when the shopper arrived from a Meta ad. On a paid order this lets the merchant's Meta advertising get credit for the sale. The conversion is sent server-side (Conversions API) and de-duplicated against the storefront's Meta Pixel by the order id, so it counts even when the browser blocks the Pixel. It is kept on the order so the merchant's own reports can attribute revenue and profit to the ad that earned it. Forward the true captured value; omit if not present.
              */
             fbclid?: string | null;
+            /**
+             * The `twclid` click id from the landing URL's query string, kept on the order. Forward the captured value unchanged; omit it if not present.
+             */
+            twclid?: string | null;
+            /**
+             * The `oppref` value from the landing URL's query string (or the `__oppref` cookie), kept on the order. Forward it unchanged and whole; omit it if not present.
+             */
+            oppref?: string | null;
             /**
              * Advertising privacy-consent state captured at checkout, used to decide whether a conversion may be reported to an ad platform for this shopper's region (required for EEA shoppers; UK/Swiss records are not dropped for a missing signal). Always forward the true captured values — never guess.
              */

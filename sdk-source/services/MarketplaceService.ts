@@ -256,6 +256,14 @@ export class MarketplaceService {
                  */
                 fbclid?: string;
                 /**
+                 * The `twclid` click id captured on landing. Forward the captured value unchanged.
+                 */
+                twclid?: string;
+                /**
+                 * The `oppref` value captured on landing. Forward the captured value unchanged and whole.
+                 */
+                oppref?: string;
+                /**
                  * The value of the shopper's `_fbc` browser cookie (`fb.<n>.<timestamp>.<click id>`).
                  */
                 fbc?: string;

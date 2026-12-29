@@ -812,7 +812,8 @@ tags:
         per IP.
 
       **Scheduled sync:** merchants can also register a feed URL in their dashboard for Galactic
-      Core to pull and sync on a schedule; a `feed.sync.completed` webhook fires after each run.
+      Core to pull and sync on a schedule; a `feed.sync.completed` webhook fires after each run,
+      and `products.imported` lists the products the run added.
   - name: Feeds
     description: |
       A store's public, read-only feeds, served **without an API key** so that search engines,
@@ -842,7 +843,7 @@ tags:
 
       **Delivery contract:**
       - **At-least-once** delivery — endpoints must be idempotent. Use `event.id` for dedup.
-      - **HMAC-signed** — every request carries `X-Tybrite-Signature: t=<timestamp>,v1=<hmac_sha256>`.
+      - **HMAC-signed** — every request carries `X-Tybrite-Signature: t=<timestamp>,v1=<hmac_sha256>`. `X-Webhook-Signature` carries the same value.
         Verify with the `signing_secret` returned at endpoint creation.
       - **Payload size** — capped at 256 KB per delivery.
       - **Ordering** — best-effort, not guaranteed. Use event timestamps for sequencing.
@@ -1151,6 +1152,194 @@ paths:
                     latency_ms: null
                 timestamp: '2026-06-16T18:25:18.721Z'
                 version: 1.0.0
+  /v1/status:
+    get:
+      operationId: getStatus
+      tags:
+        - System
+      summary: Platform status
+      description: |
+        Whether the platform works right now: the overall state, every component, open incidents and planned maintenance.
+
+        Every component is checked once a minute. The answer comes from outside the platform itself, so it keeps answering during an outage.
+        No API key is needed, and the answer may be cached for 15 seconds.
+
+        On an agency's API address the answer is that agency's: components it leaves out of its status page are not listed, and its own notices are included.
+      security: []
+      responses:
+        '200':
+          description: The current state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlatformStatus'
+              example:
+                status: degraded
+                checked_at: '2026-12-29T07:14:00.000Z'
+                components:
+                  - id: sign-in
+                    name: Signing in
+                    group: Running a shop
+                    status: operational
+                    external: false
+                  - id: jobs
+                    name: Scheduled work
+                    group: Running a shop
+                    status: degraded
+                    external: false
+                incidents:
+                  - id: 5b0c7f5e-2a0e-4c55-9a57-0d6a1a3a4b11
+                    title: Some emails arrive late
+                    state: identified
+                    severity: minor
+                    components:
+                      - jobs
+                    started_at: '2026-12-29T06:52:00.000Z'
+                    ends_at: null
+                    resolved_at: null
+                    updated_at: '2026-12-29T07:10:00.000Z'
+                    automatic: false
+                    updates:
+                      - at: '2026-12-29T07:10:00.000Z'
+                        state: identified
+                        message: We found the cause and are fixing it.
+                maintenance: []
+                page_url: https://status.example.com
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+  /v1/status/history:
+    get:
+      operationId: getStatusHistory
+      tags:
+        - System
+      summary: Status history
+      description: |
+        One entry per day, for the whole platform and for every component. Days are in UTC, oldest first.
+        A day without checks has the status `unknown` and an `uptime` of `null`; it never counts as working. No API key is needed.
+      security: []
+      parameters:
+        - name: days
+          in: query
+          description: How many days, today included.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 90
+            default: 90
+      responses:
+        '200':
+          description: The days asked for.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlatformStatusHistory'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+  /v1/status/incidents:
+    get:
+      operationId: listStatusIncidents
+      tags:
+        - System
+      summary: Status incidents
+      description: |
+        The last 100 incidents and planned maintenance, newest first, each with its updates. No API key is needed.
+        `GET /v1/status/feed` gives the same as an Atom feed.
+      security: []
+      responses:
+        '200':
+          description: The incidents.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - incidents
+                properties:
+                  incidents:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PlatformStatusIncident'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+  /v1/status/feed:
+    get:
+      operationId: getStatusFeed
+      tags:
+        - System
+      summary: Status feed
+      description: Incidents and planned maintenance as an Atom feed, for feed readers and chat channels. No API key is needed.
+      security: []
+      responses:
+        '200':
+          description: The feed.
+          content:
+            application/atom+xml:
+              schema:
+                type: string
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+  /v1/status/subscribers:
+    post:
+      operationId: subscribeToStatus
+      tags:
+        - System
+      summary: Ask for status emails
+      description: |
+        Sends a confirmation link to the address. Emails begin once the link was opened and confirmed, and every email carries a link that stops them.
+        The answer is the same whether or not the address was already subscribed. No API key is needed.
+
+        On an agency's API address the person joins that agency's own list, and every email carries the agency's name. The confirmation link opens the
+        agency's status page, so the page has to be switched on; otherwise the answer is `409` with the code `status_page_off`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - email
+              properties:
+                email:
+                  type: string
+                  format: email
+                components:
+                  type: array
+                  description: Ids of the components to hear about, from `GET /v1/status`. Empty or left out means all of them.
+                  items:
+                    type: string
+            example:
+              email: merchant@example.com
+              components:
+                - orders
+                - payments
+      responses:
+        '202':
+          description: A confirmation link is on its way.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - ok
+                  - message
+                properties:
+                  ok:
+                    type: boolean
+                    const: true
+                  message:
+                    type: string
+                    example: A confirmation link was sent.
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
   /v1/store/info:
     get:
       operationId: getStoreInfo
@@ -4776,7 +4965,8 @@ paths:
           (`409 ticket_sale_closed`), an event that has ended (`409 ticket_event_ended`), more units than
           `max_per_order` (`400 ticket_limit_exceeded`) and a sold-out ticket type or full venue
           (`409 insufficient_stock`). `409 not_available` marks an item that can no longer be sold by the
-          store. `items[].attendee_names` names the people on group tickets.
+          store. `items[].attendee_names` names the people on group tickets, and `items[].attendee_emails`
+          sends a named person their own ticket by email.
         - **Per-order limits.** A variant can carry `min_per_order` and `max_per_order`. The quantities of
           one variant across the order's items are summed and checked against them: above the maximum is
           `400 quantity_above_maximum` (`details.max_per_order`), below the minimum is
@@ -5044,6 +5234,16 @@ paths:
                         example:
                           - Ada Lovelace
                           - Alan Turing
+                      attendee_emails:
+                        type:
+                          - array
+                          - 'null'
+                        description: Event tickets only, optional. The email address of each person in `attendee_names`, in the same order and with the same number of entries; an empty string where a person has none. Each address is sent an email with that person's tickets only, once the order is paid and the tickets are issued, and a reminder before the event when the store sends reminders. It carries no price, address or order link. The buyer still receives every ticket; an address equal to the buyer's is sent nothing further. An order names at most 50 different addresses, and a store sends at most 200 such emails a day for one buyer. Test-mode orders send none.
+                        items:
+                          type: string
+                        example:
+                          - ada@example.org
+                          - ''
                       booking_hold_id:
                         type:
                           - string
@@ -5362,6 +5562,13 @@ paths:
                     wbraid:
                       type: string
                       description: The Google ad click id for iOS web-to-app traffic, kept on the order beside `gclid`.
+                    twclid:
+                      type: string
+                      description: The `twclid` click id from the landing URL.
+                    oppref:
+                      type: string
+                      maxLength: 1024
+                      description: The `oppref` value from the landing URL.
                     fbc:
                       type: string
                       description: The value of the shopper's `_fbc` browser cookie (`fb.<n>.<timestamp>.<click id>`).
@@ -5407,6 +5614,18 @@ paths:
                     - 'null'
                   description: Meta (Facebook & Instagram) ad click id, when the shopper arrived from a Meta ad. On a paid order this lets the merchant's Meta advertising get credit for the sale. The conversion is sent server-side (Conversions API) and de-duplicated against the storefront's Meta Pixel by the order id, so it counts even when the browser blocks the Pixel. It is kept on the order so the merchant's own reports can attribute revenue and profit to the ad that earned it. Forward the true captured value; omit if not present.
                   example: IwAR1abc...fbclid
+                twclid:
+                  type:
+                    - string
+                    - 'null'
+                  description: The `twclid` click id from the landing URL's query string, kept on the order. Forward the captured value unchanged; omit it if not present.
+                  example: 2-7opf1abc
+                oppref:
+                  type:
+                    - string
+                    - 'null'
+                  maxLength: 1024
+                  description: The `oppref` value from the landing URL's query string (or the `__oppref` cookie), kept on the order. Forward it unchanged and whole; omit it if not present.
                 ad_consent:
                   type:
                     - object
@@ -9762,6 +9981,14 @@ paths:
                       type: string
                       description: The Meta (Facebook and Instagram) ad click id captured on landing.
                       example: IwAR1abc...fbclid
+                    twclid:
+                      type: string
+                      description: The `twclid` click id captured on landing. Forward the captured value unchanged.
+                      example: 2-7opf1abc
+                    oppref:
+                      type: string
+                      maxLength: 1024
+                      description: The `oppref` value captured on landing. Forward the captured value unchanged and whole.
                     fbc:
                       type: string
                       description: The value of the shopper's `_fbc` browser cookie (`fb.<n>.<timestamp>.<click id>`).
@@ -17642,16 +17869,20 @@ paths:
                 - reason_code
               properties:
                 reason_code:
-                  type: string
-                  enum:
-                    - damaged
-                    - defective
-                    - wrong_item
-                    - not_as_described
-                    - wrong_size
-                    - no_longer_needed
-                    - arrived_late
-                    - other
+                  anyOf:
+                    - type: string
+                      enum:
+                        - damaged
+                        - defective
+                        - wrong_item
+                        - not_as_described
+                        - wrong_size
+                        - no_longer_needed
+                        - arrived_late
+                        - other
+                    - type: string
+                      pattern: ^own_[a-z0-9]{1,20}$
+                  description: Why the items are being returned. The store's reasons, its own included, are listed on the `request_return` tool of `getCapabilities`; its own have codes that start with `own_`.
                 reason_description:
                   type: string
                   description: Required when `reason_code` is `other`.
@@ -42823,6 +43054,13 @@ paths:
                     inbound feed-pull finished — carries `source_id`, `source_name`, `format`,
                     `status`, `rows_total`, `rows_created`, `rows_updated`, `rows_skipped`,
                     `rows_failed` and an `errors` list),
+                    `products.imported` (a feed or a file import finished and added products —
+                    lists them in `product_ids`, at most 1,000 per event. A larger import sends
+                    several events with the same `import_id`; `part` and `parts` number them and
+                    `products_added` is the total for the import. Carries `source`, either `feed`
+                    or `file`, `source_id` (the feed, `null` for a file) and `source_name`.
+                    An imported product does not always raise a
+                    `product.created` of its own),
                     `channel.sync.completed` (a sales-channel push to Google/Meta/… finished —
                     carries `channel_id`, `provider`, `status`, `items_total`, `items_pushed` and
                     `items_rejected`)
@@ -43245,6 +43483,7 @@ paths:
                     - product.deleted
                     - product.restored
                     - promotion.deleted
+                    - products.imported
                     - sale.completed
                     - sale.refunded
                     - connection.revoked
@@ -47592,7 +47831,7 @@ paths:
 
         1. `send` — emails a six-digit code to the merchant's address.
         2. `verify` — checks the code and confirms the address.
-        3. `provision` — creates the store with its defaults and returns a session, so the merchant lands in the admin signed in.
+        3. `provision` — creates the store with its defaults and returns `continue_url`, which opens the admin signed in, and a session.
 
         **No API key.** The agency is resolved from the `Origin` or `Referer` of the browser call, or from the `x-agency-signup-key`
         header on a server-side call (which may also pass the end user's address in `x-end-user-ip`). A body-supplied agency id is ignored.
@@ -47716,6 +47955,15 @@ paths:
                         type:
                           - string
                           - 'null'
+                  continue_url:
+                    type:
+                      - string
+                      - 'null'
+                    format: uri
+                    description: |
+                      An address on the agency's own domain that opens the admin signed in as the new merchant, after `provision`.
+                      Send the merchant's browser there. It works once, for 15 minutes; `null` when the agency has no live address.
+                      An account with two-step sign-in signs in the ordinary way.
                   session:
                     type: object
                     description: A signed-in session for the new merchant, after `provision`
@@ -47730,6 +47978,163 @@ paths:
                 $ref: '#/components/schemas/Error'
         '401':
           description: The signup key is not valid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Too many attempts
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v1/agency/password-reset:
+    post:
+      operationId: agencyPasswordReset
+      tags:
+        - Agency Signup
+      summary: Send a password reset to an agency's merchant or colleague
+      description: |
+        Sends the password reset email, in the agency's name, when the address belongs to a merchant of the agency or to a member of its
+        team. The answer is the same whether or not it does, so it reveals nothing about who has an account. The link opens on the
+        agency's own address and works once.
+
+        **No API key.** The same credential as sign-up: the registered origin of a browser call, or `x-agency-signup-key` from a server.
+        Rate limited per address, per mailbox and per agency.
+      security: []
+      parameters:
+        - name: x-agency-signup-key
+          in: header
+          required: false
+          schema:
+            type: string
+          description: The agency's signup key, for a server-side call. A browser call is recognised by its registered origin.
+        - name: x-end-user-ip
+          in: header
+          required: false
+          schema:
+            type: string
+          description: The end user's address, accepted only together with a valid signup key.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - email
+              properties:
+                email:
+                  type: string
+                  format: email
+            example:
+              email: merchant@example.com
+      responses:
+        '200':
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+              example:
+                ok: true
+        '400':
+          description: The email address is missing or invalid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: No signup key and no registered origin
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The signup key belongs to another agency
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Too many attempts
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v1/agency/links:
+    get:
+      operationId: agencyLinks
+      tags:
+        - Agency Signup
+      summary: Where to send people to sign in, register and recover a password
+      description: |
+        The sign-in pages on the agency's current address. Reading them at run time means that connecting a domain changes nothing in the
+        caller's code.
+
+        `sign_in_url` accepts a `return_to` query parameter: after signing in, the person is sent back to that address when it is `https`
+        on one of the agency's registered domains, and to the admin otherwise. Nothing is added to the address.
+
+        **No API key.** The same credential as sign-up: the registered origin of a browser call, or `x-agency-signup-key` from a server.
+      security: []
+      parameters:
+        - name: x-agency-signup-key
+          in: header
+          required: false
+          schema:
+            type: string
+          description: The agency's signup key, for a server-side call. A browser call is recognised by its registered origin.
+        - name: x-end-user-ip
+          in: header
+          required: false
+          schema:
+            type: string
+          description: The end user's address, accepted only together with a valid signup key.
+      responses:
+        '200':
+          description: The addresses
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  sign_in_url:
+                    type: string
+                    format: uri
+                  forgot_password_url:
+                    type: string
+                    format: uri
+                  register_url:
+                    type: string
+                    format: uri
+                  admin_url:
+                    type: string
+                    format: uri
+              example:
+                ok: true
+                sign_in_url: https://app.youragency.com/login
+                forgot_password_url: https://app.youragency.com/forgot-password
+                register_url: https://app.youragency.com/register/owner
+                admin_url: https://app.youragency.com
+        '401':
+          description: No signup key and no registered origin
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The signup key belongs to another agency
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: The agency has no live address yet
           content:
             application/json:
               schema:
@@ -47840,6 +48245,252 @@ components:
         version:
           type: string
           example: 1.0.0
+    PlatformStatusState:
+      type: string
+      description: |
+        `operational`: it works. `degraded`: it answers, with something slow or missing. `outage`: it does not work. `maintenance`: planned work is going on.
+        `unknown`: no recent check, so nothing is claimed.
+      enum:
+        - operational
+        - degraded
+        - outage
+        - maintenance
+        - unknown
+    PlatformStatusIncident:
+      type: object
+      required:
+        - id
+        - title
+        - state
+        - severity
+        - components
+        - started_at
+        - ends_at
+        - resolved_at
+        - updated_at
+        - automatic
+        - updates
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        state:
+          type: string
+          enum:
+            - investigating
+            - identified
+            - monitoring
+            - resolved
+            - planned
+        severity:
+          type: string
+          enum:
+            - minor
+            - major
+            - maintenance
+        components:
+          type: array
+          description: Ids of the affected components. Empty when it is about everything.
+          items:
+            type: string
+        started_at:
+          type: string
+          format: date-time
+        ends_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+          description: When planned maintenance ends.
+        resolved_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        automatic:
+          type: boolean
+          description: Opened by the checks, with no word from a person yet.
+        updates:
+          type: array
+          description: Newest first.
+          items:
+            type: object
+            required:
+              - at
+              - state
+              - message
+            properties:
+              at:
+                type: string
+                format: date-time
+              state:
+                type: string
+                enum:
+                  - investigating
+                  - identified
+                  - monitoring
+                  - resolved
+                  - planned
+              message:
+                type: string
+    PlatformStatus:
+      type: object
+      required:
+        - status
+        - checked_at
+        - components
+        - incidents
+        - maintenance
+        - page_url
+      properties:
+        status:
+          $ref: '#/components/schemas/PlatformStatusState'
+        checked_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+          description: The last check. When it is more than a few minutes old, the states are `unknown`.
+        components:
+          type: array
+          items:
+            type: object
+            required:
+              - id
+              - name
+              - group
+              - status
+              - external
+            properties:
+              id:
+                type: string
+              name:
+                type: string
+              group:
+                type: string
+              status:
+                $ref: '#/components/schemas/PlatformStatusState'
+              external:
+                type: boolean
+                description: A service of another company, listed for information. It never counts towards the overall state.
+        incidents:
+          type: array
+          description: Open incidents.
+          items:
+            $ref: '#/components/schemas/PlatformStatusIncident'
+        maintenance:
+          type: array
+          description: Planned maintenance that has not ended.
+          items:
+            $ref: '#/components/schemas/PlatformStatusIncident'
+        page_url:
+          type:
+            - string
+            - 'null'
+          description: The status page for people. `null` on an agency's API address while the agency has not switched its page on.
+    Error:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: object
+          required:
+            - code
+            - message
+          properties:
+            code:
+              type: string
+              example: invalid_request
+            message:
+              type: string
+              example: Missing required field
+            details:
+              description: 'Further detail about the error: a sentence, or for some errors an object (for example the `missing` list of `billing_location_required` or the `item_index` and `field_name` of `line_field_required`).'
+              oneOf:
+                - type: string
+                - type: object
+                  additionalProperties: true
+              example: The 'email' field is required
+            hint:
+              type: string
+              description: Additional guidance on how to resolve the error.
+            available_stock:
+              type: integer
+              description: Current stock level (present on insufficient_stock errors).
+            current_cart_quantity:
+              type: integer
+              description: Quantity already in cart (present on insufficient_stock errors).
+            limit:
+              type: integer
+              description: Rate limit ceiling (present on rate_limited / quota_exceeded errors).
+            remaining:
+              type: integer
+              description: Requests remaining in the current window (present on rate_limited / quota_exceeded errors).
+            reset:
+              type: integer
+              description: Unix timestamp when the rate limit / quota window resets (present on rate_limited / quota_exceeded errors).
+    PlatformStatusDay:
+      type: object
+      required:
+        - date
+        - status
+        - uptime
+      properties:
+        date:
+          type: string
+          format: date
+        status:
+          $ref: '#/components/schemas/PlatformStatusState'
+        uptime:
+          type:
+            - number
+            - 'null'
+          description: Percent of the checks that passed. `null` on a day without checks.
+        unchecked_minutes:
+          type: integer
+          description: Minutes without a check. Given for the whole platform only.
+    PlatformStatusHistory:
+      type: object
+      required:
+        - uptime
+        - days
+        - components
+      properties:
+        uptime:
+          type:
+            - number
+            - 'null'
+        days:
+          type: array
+          items:
+            $ref: '#/components/schemas/PlatformStatusDay'
+        components:
+          type: array
+          items:
+            type: object
+            required:
+              - id
+              - name
+              - uptime
+              - days
+            properties:
+              id:
+                type: string
+              name:
+                type: string
+              uptime:
+                type:
+                  - number
+                  - 'null'
+              days:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PlatformStatusDay'
     StoreBrand:
       type: object
       description: The merchant's design system, as a storefront applies it to match the store's identity. Null when the store has no design system or has switched it off; it is never an empty object. Typography is the merchant's own description of a typeface and how it is used, not CSS. Subscribe to the `store.design_system_updated` webhook event to learn when it changes.
@@ -49098,48 +49749,6 @@ components:
             marketplace_enabled:
               type: boolean
               description: Whether marketplace features are available.
-    Error:
-      type: object
-      required:
-        - error
-      properties:
-        error:
-          type: object
-          required:
-            - code
-            - message
-          properties:
-            code:
-              type: string
-              example: invalid_request
-            message:
-              type: string
-              example: Missing required field
-            details:
-              description: 'Further detail about the error: a sentence, or for some errors an object (for example the `missing` list of `billing_location_required` or the `item_index` and `field_name` of `line_field_required`).'
-              oneOf:
-                - type: string
-                - type: object
-                  additionalProperties: true
-              example: The 'email' field is required
-            hint:
-              type: string
-              description: Additional guidance on how to resolve the error.
-            available_stock:
-              type: integer
-              description: Current stock level (present on insufficient_stock errors).
-            current_cart_quantity:
-              type: integer
-              description: Quantity already in cart (present on insufficient_stock errors).
-            limit:
-              type: integer
-              description: Rate limit ceiling (present on rate_limited / quota_exceeded errors).
-            remaining:
-              type: integer
-              description: Requests remaining in the current window (present on rate_limited / quota_exceeded errors).
-            reset:
-              type: integer
-              description: Unix timestamp when the rate limit / quota window resets (present on rate_limited / quota_exceeded errors).
     StoreAddress:
       type: object
       description: A postal address. Members the merchant left blank are null.
@@ -59074,6 +59683,19 @@ components:
           items:
             $ref: '#/components/schemas/AutomaticOffer'
   responses:
+    NotFoundError:
+      description: Resource not found
+      headers:
+        Tybrite-Environment:
+          $ref: '#/components/headers/TybriteEnvironment'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: not_found
+              message: Resource not found
     BadRequestError:
       description: Invalid request - malformed data or missing required fields
       headers:
@@ -59088,8 +59710,13 @@ components:
               code: invalid_request
               message: Invalid request parameters
               details: The 'email' field is required
-    UnauthorizedError:
-      description: Authentication failed - invalid or missing API key
+    ConflictError:
+      description: |
+        Conflict — the request could not be completed because it conflicts with the current state of a resource.
+        Common causes:
+        - Email already registered to another customer at this store
+        - Item already exists in wishlist
+        - Idempotency-Key reused with a different request body
       headers:
         Tybrite-Environment:
           $ref: '#/components/headers/TybriteEnvironment'
@@ -59099,21 +59726,8 @@ components:
             $ref: '#/components/schemas/Error'
           example:
             error:
-              code: unauthorized
-              message: Missing or invalid Authorization header
-    ForbiddenError:
-      description: Insufficient permissions - operation requires secret key
-      headers:
-        Tybrite-Environment:
-          $ref: '#/components/headers/TybriteEnvironment'
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/Error'
-          example:
-            error:
-              code: forbidden
-              message: This operation requires a secret key. Publishable keys cover catalogue reads and the actions a shopper takes for themselves.
+              code: conflict
+              message: A customer with this email already exists for this store
     RateLimitError:
       description: |-
         Too many requests. Three distinct `429` codes: `rate_limited` (an abuse throttle — too many requests too fast; carries an `X-RateLimit-Scope: abuse` header and is NOT counted against your monthly quota), `guest_limit_reached` (the same per-address throttle, answered to a guest, a request with no shopper credential, whose per-address hourly budget at this store is lower than a signed-in shopper's) and `quota_exceeded` (your plan's monthly request allowance is reached).
@@ -59156,6 +59770,32 @@ components:
                     retry_after: 540
                     signed_in_limit: 2000
                     sign_in_raises_limit: true
+    UnauthorizedError:
+      description: Authentication failed - invalid or missing API key
+      headers:
+        Tybrite-Environment:
+          $ref: '#/components/headers/TybriteEnvironment'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: unauthorized
+              message: Missing or invalid Authorization header
+    ForbiddenError:
+      description: Insufficient permissions - operation requires secret key
+      headers:
+        Tybrite-Environment:
+          $ref: '#/components/headers/TybriteEnvironment'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: forbidden
+              message: This operation requires a secret key. Publishable keys cover catalogue reads and the actions a shopper takes for themselves.
     ServerError:
       description: Internal server error. A 5xx response never carries `details`.
       headers:
@@ -59169,19 +59809,6 @@ components:
             error:
               code: server_error
               message: An unexpected error occurred
-    NotFoundError:
-      description: Resource not found
-      headers:
-        Tybrite-Environment:
-          $ref: '#/components/headers/TybriteEnvironment'
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/Error'
-          example:
-            error:
-              code: not_found
-              message: Resource not found
     SubscriptionExpiredError:
       description: The store's subscription is not active, or the store is deactivated. Every API-keyed request for that store answers `402` with `subscription_expired` until the subscription is renewed.
       headers:
@@ -59351,24 +59978,6 @@ components:
                 error:
                   code: unauthorized
                   message: Missing or invalid Authorization header
-    ConflictError:
-      description: |
-        Conflict — the request could not be completed because it conflicts with the current state of a resource.
-        Common causes:
-        - Email already registered to another customer at this store
-        - Item already exists in wishlist
-        - Idempotency-Key reused with a different request body
-      headers:
-        Tybrite-Environment:
-          $ref: '#/components/headers/TybriteEnvironment'
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/Error'
-          example:
-            error:
-              code: conflict
-              message: A customer with this email already exists for this store
     AgentRateLimitError:
       description: |-
         Too many requests. Besides the two codes every endpoint can answer (`rate_limited`, `quota_exceeded`), the shopping assistant endpoints answer `agent_rate_limited` when one shopper (their sign-in or guest session, with their network address, at this store) or one network address at this store passes the store's fair-use budget. There are two budgets: the tools (search, compare, product context, fit, alternatives, cart insights, quotes and drafts) and the AI helpers (`interpret`, `cart-drafts/from-intent`), which have a tighter one. Other shoppers at the store are unaffected. `details` names the budget, the window and when it resets; wait `Retry-After` seconds and retry. Not counted against the monthly quota.

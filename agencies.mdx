@@ -191,14 +191,17 @@ platform.
     | `address` | optional | The trading address |
     | `store_email` | optional | The store's public contact address; defaults to the owner's email |
 
-    Returns the new store and a **session**, so you can drop the merchant straight into the admin
-    already signed in rather than sending them to a sign-in screen:
+    Returns the new store and a **`continue_url`**. Send the merchant's browser there: the page names the
+    store and the account, and one button opens the admin signed in. The address is on your own domain and
+    works once, for 15 minutes. It is `null` while your platform has no live address, and an account with
+    two-step sign-in is asked for its password and code.
 
     ```json Response
     {
       "ok": true,
       "store": { "id": "6666a0aa-…", "store_name": "Galactic Agency Store", "store_code": "GAS001" },
       "agency_id": "1111…",
+      "continue_url": "https://app.youragency.com/continue#Yk3v9…",
       "session": { "access_token": "eyJ…", "refresh_token": "btcd…", "expires_at": 1786884265 }
     }
     ```
@@ -213,6 +216,18 @@ Step three refuses an address that has not completed step two, so the endpoint c
 create stores by posting to it. Send the requests from your own domain: that is what identifies the
 platform the merchant is joining.
 </Note>
+
+### Signing in and forgotten passwords
+
+The sign-in, registration and password pages at your address are ready to use and carry your name, logo
+and colours. From your own site, two calls lead to them, with the same credential as the signup steps:
+
+| Call | What it does |
+| --- | --- |
+| `GET /v1/agency/links` | Returns your current `sign_in_url`, `forgot_password_url`, `register_url` and `admin_url`. Connecting a domain changes the answer, not your code. Add `return_to` to `sign_in_url` to bring the person back to an `https` page on one of your registered domains after signing in. |
+| `POST /v1/agency/password-reset` | Takes an `email` and sends the reset email in your name when it belongs to one of your merchants or your team. The answer is always `{ "ok": true }`, so it never says who has an account. |
+
+Both are documented under [Agency Signup](/sdk/api-reference/classes/AgencySignupService).
 
 ---
 
@@ -721,16 +736,31 @@ merchants, change pricing, and manage domains.
 
 ---
 
+## Your own status page
+
+Your merchants can see whether everything works, on a page that carries your name, logo and colours.
+It is served apart from the platform itself, so it answers during an outage. There are two ways:
+
+- **The ready-made page.** Switch it on under **Settings → Status page**. It gets an address of yours at
+  once, and an address such as `status.youragency.com` can be connected as well. It shows every service
+  with 90 days behind it, incidents and planned work. You can add notices in your own words, leave out services
+  your merchants do not use, and see who asked for emails.
+- **A page you build.** `GET /v1/status`, `/v1/status/history` and `/v1/status/incidents` on your API host
+  return the same facts without a key, `/v1/status/feed` is an Atom feed, and
+  `POST /v1/status/subscribers` adds a person to your list. The SDK has them on
+  [`client.system`](/sdk/api-reference/classes/SystemService).
+
+Status emails go out in your name to the people who confirmed their address on your page.
+
 ## Where things live
 
-Agency configuration is administrative, so it lives in your dashboard rather than the public API —
-there are no `/v1/agency/*` endpoints to call. Your merchants' stores use the same API, SDK, and
+Agency configuration is administrative, so it lives in your dashboard rather than the public API. Your merchants' stores use the same API, SDK, and
 webhooks documented throughout the rest of this site; nothing about the commerce surface changes
 because a store belongs to a platform.
 
-Two pieces are developer-facing: the merchant signup steps above, for a signup form you host
-yourself, and the billing integration described earlier, documented with the other
-[Custom Integrations](/extensions#billing-your-own-merchants). Both are deliberately separate from the
+Three pieces are developer-facing: the merchant signup and sign-in calls above, for pages you host
+yourself, the status calls, and the billing integration described earlier, documented with the other
+[Custom Integrations](/extensions#billing-your-own-merchants). They are deliberately separate from the
 storefront API — they are administrative, so they are not called with a storefront key.
 
 <CardGroup cols={2}>

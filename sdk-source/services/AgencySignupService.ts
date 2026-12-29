@@ -77,7 +77,7 @@ export class AgencySignupService {
      *
      * 1. `send` — emails a six-digit code to the merchant's address.
      * 2. `verify` — checks the code and confirms the address.
-     * 3. `provision` — creates the store with its defaults and returns a session, so the merchant lands in the admin signed in.
+     * 3. `provision` — creates the store with its defaults and returns `continue_url`, which opens the admin signed in, and a session.
      *
      * **No API key.** The agency is resolved from the `Origin` or `Referer` of the browser call, or from the `x-agency-signup-key`
      * header on a server-side call (which may also pass the end user's address in `x-end-user-ip`). A body-supplied agency id is ignored.
@@ -160,6 +160,13 @@ export class AgencySignupService {
          */
         checkout_intent?: any | null;
         /**
+         * An address on the agency's own domain that opens the admin signed in as the new merchant, after `provision`.
+         * Send the merchant's browser there. It works once, for 15 minutes; `null` when the agency has no live address.
+         * An account with two-step sign-in signs in the ordinary way.
+         *
+         */
+        continue_url?: string | null;
+        /**
          * A signed-in session for the new merchant, after `provision`
          */
         session?: Record<string, any>;
@@ -176,6 +183,101 @@ export class AgencySignupService {
             errors: {
                 400: `The request was invalid`,
                 401: `The signup key is not valid`,
+                429: `Too many attempts`,
+            },
+        });
+    }
+    /**
+     * Send a password reset to an agency's merchant or colleague
+     * Sends the password reset email, in the agency's name, when the address belongs to a merchant of the agency or to a member of its
+     * team. The answer is the same whether or not it does, so it reveals nothing about who has an account. The link opens on the
+     * agency's own address and works once.
+     *
+     * **No API key.** The same credential as sign-up: the registered origin of a browser call, or `x-agency-signup-key` from a server.
+     * Rate limited per address, per mailbox and per agency.
+     *
+     * @returns any Accepted
+     * @throws ApiError
+     */
+    public agencyPasswordReset({
+        requestBody,
+        xAgencySignupKey,
+        xEndUserIp,
+    }: {
+        requestBody: {
+            email: string;
+        },
+        /**
+         * The agency's signup key, for a server-side call. A browser call is recognised by its registered origin.
+         */
+        xAgencySignupKey?: string,
+        /**
+         * The end user's address, accepted only together with a valid signup key.
+         */
+        xEndUserIp?: string,
+    }): CancelablePromise<{
+        ok?: boolean;
+    }> {
+        return this.httpRequest.request({
+            method: 'POST',
+            url: '/v1/agency/password-reset',
+            headers: {
+                'x-agency-signup-key': xAgencySignupKey,
+                'x-end-user-ip': xEndUserIp,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                400: `The email address is missing or invalid`,
+                401: `No signup key and no registered origin`,
+                403: `The signup key belongs to another agency`,
+                429: `Too many attempts`,
+            },
+        });
+    }
+    /**
+     * Where to send people to sign in, register and recover a password
+     * The sign-in pages on the agency's current address. Reading them at run time means that connecting a domain changes nothing in the
+     * caller's code.
+     *
+     * `sign_in_url` accepts a `return_to` query parameter: after signing in, the person is sent back to that address when it is `https`
+     * on one of the agency's registered domains, and to the admin otherwise. Nothing is added to the address.
+     *
+     * **No API key.** The same credential as sign-up: the registered origin of a browser call, or `x-agency-signup-key` from a server.
+     *
+     * @returns any The addresses
+     * @throws ApiError
+     */
+    public agencyLinks({
+        xAgencySignupKey,
+        xEndUserIp,
+    }: {
+        /**
+         * The agency's signup key, for a server-side call. A browser call is recognised by its registered origin.
+         */
+        xAgencySignupKey?: string,
+        /**
+         * The end user's address, accepted only together with a valid signup key.
+         */
+        xEndUserIp?: string,
+    }): CancelablePromise<{
+        ok?: boolean;
+        sign_in_url?: string;
+        forgot_password_url?: string;
+        register_url?: string;
+        admin_url?: string;
+    }> {
+        return this.httpRequest.request({
+            method: 'GET',
+            url: '/v1/agency/links',
+            headers: {
+                'x-agency-signup-key': xAgencySignupKey,
+                'x-end-user-ip': xEndUserIp,
+            },
+            errors: {
+                401: `No signup key and no registered origin`,
+                403: `The signup key belongs to another agency`,
+                409: `The agency has no live address yet`,
                 429: `Too many attempts`,
             },
         });

@@ -543,6 +543,142 @@ Each service probe has a 3-second timeout. A service that exceeds it returns `{ 
 
 ---
 
+### `getStatus`
+
+Whether the platform works right now: the overall state, every component, open incidents and planned maintenance. Every component is checked once a minute, and the answer keeps coming during an outage of the platform itself. No API key is needed.
+
+On an agency's API address the answer is that agency's: components it leaves out of its status page are not listed, and its own notices are included.
+
+```typescript
+const status = await client.system.getStatus();
+
+if (status.status !== 'operational') {
+  const affected = status.components.filter((c) => !c.external && c.status !== 'operational');
+  console.warn(affected.map((c) => `${c.name}: ${c.status}`).join(', '));
+}
+```
+
+```json Response
+{
+  "status": "degraded",
+  "checked_at": "2026-12-29T07:14:00.000Z",
+  "components": [
+    { "id": "sign-in", "name": "Signing in", "group": "Running a shop", "status": "operational", "external": false },
+    { "id": "jobs", "name": "Scheduled work", "group": "Running a shop", "status": "degraded", "external": false }
+  ],
+  "incidents": [
+    {
+      "id": "5b0c7f5e-2a0e-4c55-9a57-0d6a1a3a4b11",
+      "title": "Some emails arrive late",
+      "state": "identified",
+      "severity": "minor",
+      "components": ["jobs"],
+      "started_at": "2026-12-29T06:52:00.000Z",
+      "ends_at": null,
+      "resolved_at": null,
+      "updated_at": "2026-12-29T07:10:00.000Z",
+      "automatic": false,
+      "updates": [
+        { "at": "2026-12-29T07:10:00.000Z", "state": "identified", "message": "We found the cause and are fixing it." }
+      ]
+    }
+  ],
+  "maintenance": [],
+  "page_url": "https://status.example.com"
+}
+```
+
+| Response field | Description |
+| :--- | :--- |
+| `status` | `operational`, `degraded`, `outage`, `maintenance`, or `unknown` when there is no recent check. |
+| `checked_at` | The last check. |
+| `components[]` | `id`, `name`, `group`, `status` and `external`. An external component is another company's service, listed for information; it never counts towards the overall state. |
+| `incidents[]` | Open incidents. `automatic` is `true` until a person has written an update. |
+| `maintenance[]` | Planned maintenance that has not ended, with `started_at` and `ends_at`. |
+| `page_url` | The status page for people. `null` on an agency's API address while the agency has not switched its page on. |
+
+---
+
+### `getStatusHistory`
+
+One entry per day for the whole platform and for every component, oldest first, in UTC. A day without checks has the status `unknown` and an `uptime` of `null`; it never counts as working. No API key is needed.
+
+| Parameter | Type | Description |
+| :--- | :--- | :--- |
+| `days` | `number` | How many days, today included, from 1 to 90. Default 90. |
+
+```typescript
+const history = await client.system.getStatusHistory({ days: 30 });
+
+console.log(`${history.uptime}% over 30 days`);
+```
+
+```json Response
+{
+  "uptime": 99.95,
+  "days": [
+    { "date": "2026-12-28", "status": "operational", "uptime": 100, "unchecked_minutes": 0 }
+  ],
+  "components": [
+    {
+      "id": "sign-in",
+      "name": "Signing in",
+      "uptime": 100,
+      "days": [{ "date": "2026-12-28", "status": "operational", "uptime": 100 }]
+    }
+  ]
+}
+```
+
+---
+
+### `listStatusIncidents`
+
+The last 100 incidents and planned maintenance, newest first, each with its updates in the shape shown under `getStatus`. No API key is needed.
+
+```typescript
+const { incidents } = await client.system.listStatusIncidents();
+```
+
+```json Response
+{ "incidents": [] }
+```
+
+---
+
+### `getStatusFeed`
+
+The same incidents as an Atom feed, for feed readers and chat channels. The address `/v1/status/feed` can be given to a feed reader directly.
+
+```typescript
+const atom = await client.system.getStatusFeed();
+```
+
+---
+
+### `subscribeToStatus`
+
+Sends a confirmation link to an address. Status emails begin once the link is confirmed, and every email carries a link that stops them. The answer is the same whether or not the address was already subscribed. No API key is needed.
+
+On an agency's API address the person joins that agency's own list and every email carries the agency's name. The confirmation link opens the agency's status page, so the page has to be switched on.
+
+| Parameter | Type | Description |
+| :--- | :--- | :--- |
+| `requestBody.email` | `string` | The address to write to. |
+| `requestBody.components` | `string[]` | Optional. Component ids from `getStatus`. Left out or empty means all of them. |
+
+```typescript
+await client.system.subscribeToStatus({
+  requestBody: { email: 'john.doe@example.com', components: ['orders', 'payments'] },
+});
+```
+
+```json Response
+{ "ok": true, "message": "A confirmation link was sent." }
+```
+
+---
+
 <Note>
   **Caching:** `getStoreInfo` responses are cached for **5 minutes (300s)**. Repeat calls return quickly from cache. Pass `cache: false` to force a fresh response.
 </Note>
@@ -563,6 +699,16 @@ Each service probe has a 3-second timeout. A service that exceeds it returns `{ 
 | `207` | Partial outage — one or more services degraded. |
 
 Both endpoints are unauthenticated — no `401`, `403`, or `429` is emitted.
+
+### Status (`GET /v1/status`, `/history`, `/incidents`, `/feed`, `POST /v1/status/subscribers`)
+
+| Code | Meaning |
+| :--- | :--- |
+| `200` | The answer. It may be cached for 15 seconds. |
+| `202` | `subscribeToStatus`: a confirmation link is on its way. |
+| `400` | `days` is not a whole number from 1 to 90, or `email` is not an email address. |
+| `409` | `status_page_off`: the agency has not switched its status page on. |
+| `429` | Too many subscription requests from this address. |
 
 ### `getStoreInfo` (`GET /v1/store/info`)
 
