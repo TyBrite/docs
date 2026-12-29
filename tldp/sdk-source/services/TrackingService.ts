@@ -56,6 +56,13 @@ export class TrackingService {
     }
     /**
      * Detailed tracking (authenticated)
+     * Returns the full tracking history of one of your shipments: its current status, the times it was created,
+     * picked up and delivered, the estimated delivery date and every tracking event with its description, location
+     * and coordinates.
+     *
+     * Use it inside your own systems, where the caller holds an API key. To show progress to a recipient, use the
+     * public tracking endpoint, which takes the tracking number.
+     *
      * @returns any Full timeline + events.
      * @throws ApiError
      */

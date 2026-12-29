@@ -133,6 +133,12 @@ export class B2BService {
     }
     /**
      * Get one of your RFQs
+     * Returns one of the buyer's requests for quote (RFQs): its number, status, requested line items, note and
+     * expiry date.
+     *
+     * Requires the buyer's session token (`x-auth-token` or `x-external-auth`) alongside the API key. An RFQ that
+     * belongs to another buyer, or to the other environment, answers `404`.
+     *
      * @returns any RFQ retrieved
      * @throws ApiError
      */
@@ -183,6 +189,12 @@ export class B2BService {
     }
     /**
      * Get a quote addressed to you
+     * Returns one quote the supplier has sent to the buyer: the quoted line items and prices, subtotal, tax,
+     * total, currency and the date it is valid until. `rfq_id` links it to the request it answers.
+     *
+     * A quote the supplier is still drafting answers `404` until it is sent. Requires the buyer's session token
+     * (`x-auth-token` or `x-external-auth`) alongside the API key.
+     *
      * @returns any Quote retrieved
      * @throws ApiError
      */
@@ -290,6 +302,12 @@ export class B2BService {
     }
     /**
      * Reject a quote
+     * Declines a quote the supplier has sent and sets its status to `rejected`. No purchase order is created.
+     *
+     * Only a quote whose status is `sent` can be rejected. A quote that has already been accepted, rejected or
+     * closed answers `400`. Requires a secret key and the buyer's session token (`x-auth-token` or
+     * `x-external-auth`).
+     *
      * @returns any Quote rejected
      * @throws ApiError
      */
@@ -343,6 +361,13 @@ export class B2BService {
     }
     /**
      * List your purchase orders
+     * Returns the buyer's own purchase orders, newest first, with their line items, totals, payment terms and
+     * shipping address. A purchase order is created when the buyer accepts a quote or places a wholesale order
+     * directly.
+     *
+     * Returns the 100 most recent records; older records are not returned and the list is not paginated. Requires
+     * the buyer's session token (`x-auth-token` or `x-external-auth`) alongside the API key.
+     *
      * @returns any Purchase orders retrieved
      * @throws ApiError
      */
@@ -387,6 +412,12 @@ export class B2BService {
     }
     /**
      * Get one of your purchase orders
+     * Returns one of the buyer's purchase orders: its number, status, line items, subtotal, tax, total, payment
+     * terms and shipping address. `quote_id` names the quote it came from, when there was one.
+     *
+     * Requires the buyer's session token (`x-auth-token` or `x-external-auth`) alongside the API key. A purchase
+     * order that belongs to another buyer answers `404`.
+     *
      * @returns any Purchase order retrieved
      * @throws ApiError
      */
@@ -437,6 +468,12 @@ export class B2BService {
     }
     /**
      * List your invoices
+     * Returns the buyer's own invoices, newest first, each with the amount billed, the amount paid so far and the
+     * due date. The open balance is `amount` less `amount_paid`.
+     *
+     * Returns the 100 most recent records; older records are not returned and the list is not paginated. Requires
+     * the buyer's session token (`x-auth-token` or `x-external-auth`) alongside the API key.
+     *
      * @returns any Invoices retrieved
      * @throws ApiError
      */
@@ -481,6 +518,12 @@ export class B2BService {
     }
     /**
      * Get one of your invoices
+     * Returns one of the buyer's invoices: its number, status, amount, tax, the amount paid so far, the due date
+     * and the purchase order it bills. Read it again after a payment to see the new `amount_paid`.
+     *
+     * Requires the buyer's session token (`x-auth-token` or `x-external-auth`) alongside the API key. To pay an
+     * invoice, use `POST /v1/b2b/invoices/{id}/pay`.
+     *
      * @returns any Invoice retrieved
      * @throws ApiError
      */

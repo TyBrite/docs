@@ -360,7 +360,13 @@ export class WebhooksService {
     }
     /**
      * List webhook endpoints
-     * Returns all webhook endpoints for the authenticated store. Soft-deleted endpoints are excluded.
+     * Returns the store's webhook endpoints, newest first, with the events each one receives, whether it is
+     * enabled and when it last succeeded or failed. Only endpoints of the calling key's environment are listed,
+     * and deleted endpoints are excluded.
+     *
+     * Returns 50 endpoints per page by default, up to 100. Signing secrets are not included: a secret is shown
+     * once, when the endpoint is created.
+     *
      * @returns any Success
      * @throws ApiError
      */
@@ -397,7 +403,12 @@ export class WebhooksService {
     }
     /**
      * Get a webhook endpoint
-     * Returns full details for a single endpoint including delivery statistics.
+     * Returns one endpoint with its delivery statistics: the total number of deliveries, how many succeeded and
+     * how many failed.
+     *
+     * `consecutive_failures` counts events that ran out of delivery attempts since the last success. When an
+     * endpoint has been turned off automatically, `disabled_reason` and `disabled_at` say why and when.
+     *
      * @returns any Success
      * @throws ApiError
      */
@@ -428,7 +439,12 @@ export class WebhooksService {
     }
     /**
      * Update a webhook endpoint
-     * Partially update a webhook endpoint. All fields are optional.
+     * Changes an endpoint's URL, event list, metadata or enabled state. All fields are optional, and a field left
+     * out keeps its value. `events` and `metadata` replace the stored value entirely. The URL must use HTTPS.
+     *
+     * Setting `enabled` to `true` on an endpoint that was turned off automatically clears its failure count, so
+     * deliveries start again from a clean state.
+     *
      * @returns any Endpoint updated
      * @throws ApiError
      */
@@ -481,7 +497,12 @@ export class WebhooksService {
     }
     /**
      * Delete a webhook endpoint
-     * Soft-deletes the endpoint. In-flight deliveries are not cancelled.
+     * Removes an endpoint so that new events are no longer sent to it. It stops appearing in the list, and a later
+     * request for it answers `404`. In-flight deliveries are not cancelled.
+     *
+     * To pause deliveries and keep the endpoint, set `enabled` to `false` with `PATCH /v1/webhook_endpoints/{id}`
+     * instead.
+     *
      * @returns any Endpoint deleted
      * @throws ApiError
      */
@@ -627,8 +648,11 @@ export class WebhooksService {
     }
     /**
      * Get a webhook event
-     * Returns a single event with all its delivery attempts across all endpoints.
-     * An event from the other environment than the calling key returns `404`.
+     * Returns a single event with its payload and all its delivery attempts across all endpoints, including the
+     * response each attempt received. Use it to find out why an endpoint did not process an event.
+     *
+     * An event from the other environment than the calling key returns `404`. To send an event again, use `POST
+     * /v1/webhook_events/{id}/retry`.
      *
      * @returns any Success
      * @throws ApiError

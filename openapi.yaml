@@ -4186,7 +4186,10 @@ paths:
       tags:
         - Products
       summary: Get product collection by ID
-      description: '**Limited publishable keys.** A collection outside the key''s part of the catalogue answers `404`.'
+      description: |
+        Returns one product collection by its ID. To read the products in it, use the collection's items endpoint.
+
+        **Limited publishable keys.** A collection outside the key's part of the catalogue answers `404`.
       security:
         - BearerAuth: []
       parameters:
@@ -4470,7 +4473,12 @@ paths:
       tags:
         - Taxonomy
       summary: Get category
-      description: Retrieve a single product category by ID. Accepts both publishable and secret API keys.
+      description: |
+        Returns one product category by its ID, with its name, slug, description and image. Use it to build a
+        category page or to resolve the category a product belongs to. To read the whole category list, use `GET
+        /v1/categories`.
+
+        Accepts both publishable and secret API keys.
       security:
         - BearerAuth: []
       parameters:
@@ -9079,8 +9087,11 @@ paths:
         - Cart & Wishlist
       summary: Remove from wishlist
       description: |
-        Remove a wishlist item by ID. The item is scoped to the supplied
-        `customer_id`, which is required.
+        Removes one item from a customer's wishlist. `id` is the wishlist item's own ID, as returned by `GET
+        /v1/wishlist`, not the product's. `customer_id` is required, and only an item on that customer's wishlist is
+        removed.
+
+        Removing an item that is no longer on the wishlist also succeeds, so a repeated request is safe.
       security:
         - BearerAuth: []
       parameters:
@@ -21091,6 +21102,10 @@ paths:
       tags:
         - Agent
       summary: Pause a Subscribe & Save subscription
+      x-mint:
+        metadata:
+          title: Pause a Subscribe & Save subscription from an assistant
+          sidebarTitle: Pause a Subscribe & Save subscription
       description: |-
         Pauses one of the shopper's subscriptions. No delivery is prepared or charged while it is paused. With
         `until`, deliveries resume on that day (from tomorrow, up to a year ahead); without it, the subscription
@@ -21246,6 +21261,10 @@ paths:
       tags:
         - Agent
       summary: Skip the next Subscribe & Save delivery
+      x-mint:
+        metadata:
+          title: Skip the next Subscribe & Save delivery from an assistant
+          sidebarTitle: Skip the next Subscribe & Save delivery
       description: |-
         Skips the next delivery of one of the shopper's subscriptions; the delivery after it stays on schedule.
         The offer may limit how many deliveries can be skipped in a year, and a delivery that is already being
@@ -21389,6 +21408,10 @@ paths:
       tags:
         - Agent
       summary: Cancel a Subscribe & Save subscription
+      x-mint:
+        metadata:
+          title: Cancel a Subscribe & Save subscription from an assistant
+          sidebarTitle: Cancel a Subscribe & Save subscription
       description: |-
         Cancels one of the shopper's subscriptions. When the offer has a minimum number of deliveries that has
         not yet been reached, the cancellation is requested now and takes effect after the last of them;
@@ -21528,6 +21551,10 @@ paths:
       tags:
         - Agent
       summary: Change a Subscribe & Save subscription
+      x-mint:
+        metadata:
+          title: Change a Subscribe & Save subscription from an assistant
+          sidebarTitle: Change a Subscribe & Save subscription
       description: |-
         Changes how often one of the shopper's subscriptions delivers, or what it delivers. Send either
         `interval_unit` with `interval_count` (one of the intervals the offer allows), or `items`, the full new
@@ -31225,7 +31252,13 @@ paths:
       tags:
         - Bookings
       summary: Get one of a customer's bookings
-      description: Returns one booking of the signed-in customer. Requires the customer's credential for `customer_id`.
+      description: |
+        Returns one booking of the signed-in customer: what was booked, when it starts and ends, its status, its
+        price, and what has been paid. For a cancelled
+        booking, `within_free_window` says whether it was cancelled in time to avoid a fee.
+
+        Requires the customer's credential for `customer_id`. A booking that belongs to another customer answers
+        `404`.
       security:
         - BearerAuth: []
       parameters:
@@ -41671,6 +41704,12 @@ paths:
       tags:
         - B2B
       summary: Get one of your RFQs
+      description: |
+        Returns one of the buyer's requests for quote (RFQs): its number, status, requested line items, note and
+        expiry date.
+
+        Requires the buyer's session token (`x-auth-token` or `x-external-auth`) alongside the API key. An RFQ that
+        belongs to another buyer, or to the other environment, answers `404`.
       security:
         - BearerAuth: []
       parameters:
@@ -41753,6 +41792,12 @@ paths:
       tags:
         - B2B
       summary: Get a quote addressed to you
+      description: |
+        Returns one quote the supplier has sent to the buyer: the quoted line items and prices, subtotal, tax,
+        total, currency and the date it is valid until. `rfq_id` links it to the request it answers.
+
+        A quote the supplier is still drafting answers `404` until it is sent. Requires the buyer's session token
+        (`x-auth-token` or `x-external-auth`) alongside the API key.
       security:
         - BearerAuth: []
       parameters:
@@ -41915,6 +41960,12 @@ paths:
       tags:
         - B2B
       summary: Reject a quote
+      description: |
+        Declines a quote the supplier has sent and sets its status to `rejected`. No purchase order is created.
+
+        Only a quote whose status is `sent` can be rejected. A quote that has already been accepted, rejected or
+        closed answers `400`. Requires a secret key and the buyer's session token (`x-auth-token` or
+        `x-external-auth`).
       security:
         - BearerAuth: []
       parameters:
@@ -41982,6 +42033,13 @@ paths:
       tags:
         - B2B
       summary: List your purchase orders
+      description: |
+        Returns the buyer's own purchase orders, newest first, with their line items, totals, payment terms and
+        shipping address. A purchase order is created when the buyer accepts a quote or places a wholesale order
+        directly.
+
+        Returns the 100 most recent records; older records are not returned and the list is not paginated. Requires
+        the buyer's session token (`x-auth-token` or `x-external-auth`) alongside the API key.
       security:
         - BearerAuth: []
       parameters:
@@ -42060,6 +42118,12 @@ paths:
       tags:
         - B2B
       summary: Get one of your purchase orders
+      description: |
+        Returns one of the buyer's purchase orders: its number, status, line items, subtotal, tax, total, payment
+        terms and shipping address. `quote_id` names the quote it came from, when there was one.
+
+        Requires the buyer's session token (`x-auth-token` or `x-external-auth`) alongside the API key. A purchase
+        order that belongs to another buyer answers `404`.
       security:
         - BearerAuth: []
       parameters:
@@ -42144,6 +42208,12 @@ paths:
       tags:
         - B2B
       summary: List your invoices
+      description: |
+        Returns the buyer's own invoices, newest first, each with the amount billed, the amount paid so far and the
+        due date. The open balance is `amount` less `amount_paid`.
+
+        Returns the 100 most recent records; older records are not returned and the list is not paginated. Requires
+        the buyer's session token (`x-auth-token` or `x-external-auth`) alongside the API key.
       security:
         - BearerAuth: []
       parameters:
@@ -42222,6 +42292,12 @@ paths:
       tags:
         - B2B
       summary: Get one of your invoices
+      description: |
+        Returns one of the buyer's invoices: its number, status, amount, tax, the amount paid so far, the due date
+        and the purchase order it bills. Read it again after a payment to see the new `amount_paid`.
+
+        Requires the buyer's session token (`x-auth-token` or `x-external-auth`) alongside the API key. To pay an
+        invoice, use `POST /v1/b2b/invoices/{id}/pay`.
       security:
         - BearerAuth: []
       parameters:
@@ -43151,7 +43227,13 @@ paths:
       tags:
         - Webhooks
       summary: List webhook endpoints
-      description: Returns all webhook endpoints for the authenticated store. Soft-deleted endpoints are excluded.
+      description: |
+        Returns the store's webhook endpoints, newest first, with the events each one receives, whether it is
+        enabled and when it last succeeded or failed. Only endpoints of the calling key's environment are listed,
+        and deleted endpoints are excluded.
+
+        Returns 50 endpoints per page by default, up to 100. Signing secrets are not included: a secret is shown
+        once, when the endpoint is created.
       security:
         - BearerAuth: []
       parameters:
@@ -43222,7 +43304,12 @@ paths:
       tags:
         - Webhooks
       summary: Get a webhook endpoint
-      description: Returns full details for a single endpoint including delivery statistics.
+      description: |
+        Returns one endpoint with its delivery statistics: the total number of deliveries, how many succeeded and
+        how many failed.
+
+        `consecutive_failures` counts events that ran out of delivery attempts since the last success. When an
+        endpoint has been turned off automatically, `disabled_reason` and `disabled_at` say why and when.
       security:
         - BearerAuth: []
       parameters:
@@ -43285,7 +43372,12 @@ paths:
       tags:
         - Webhooks
       summary: Update a webhook endpoint
-      description: Partially update a webhook endpoint. All fields are optional.
+      description: |
+        Changes an endpoint's URL, event list, metadata or enabled state. All fields are optional, and a field left
+        out keeps its value. `events` and `metadata` replace the stored value entirely. The URL must use HTTPS.
+
+        Setting `enabled` to `true` on an endpoint that was turned off automatically clears its failure count, so
+        deliveries start again from a clean state.
       security:
         - BearerAuth: []
       parameters:
@@ -43366,7 +43458,12 @@ paths:
       tags:
         - Webhooks
       summary: Delete a webhook endpoint
-      description: Soft-deletes the endpoint. In-flight deliveries are not cancelled.
+      description: |
+        Removes an endpoint so that new events are no longer sent to it. It stops appearing in the list, and a later
+        request for it answers `404`. In-flight deliveries are not cancelled.
+
+        To pause deliveries and keep the endpoint, set `enabled` to `false` with `PATCH /v1/webhook_endpoints/{id}`
+        instead.
       security:
         - BearerAuth: []
       parameters:
@@ -43660,8 +43757,11 @@ paths:
         - Webhooks
       summary: Get a webhook event
       description: |
-        Returns a single event with all its delivery attempts across all endpoints.
-        An event from the other environment than the calling key returns `404`.
+        Returns a single event with its payload and all its delivery attempts across all endpoints, including the
+        response each attempt received. Use it to find out why an endpoint did not process an event.
+
+        An event from the other environment than the calling key returns `404`. To send an event again, use `POST
+        /v1/webhook_events/{id}/retry`.
       security:
         - BearerAuth: []
       parameters:
@@ -45851,7 +45951,10 @@ paths:
       tags:
         - Marketplace
       summary: Get one request for quote
-      description: Returns one of the buyer's requests for quote with the quotes its supplier has sent for it.
+      description: |
+        Returns one of the buyer's requests for quote with the quotes its supplier has sent for it. The response
+        names the supplier, the requested line items, the note and the expiry date. Requests sent to several
+        suppliers together share the same `rfq_group_id`.
       security:
         - BearerAuth: []
       parameters:
@@ -46096,7 +46199,9 @@ paths:
       tags:
         - Marketplace
       summary: Get one wholesale order
-      description: Returns one of the buyer's orders on this marketplace with its purchase order per supplier.
+      description: |
+        Returns one of the buyer's orders on this marketplace with its purchase order per supplier. `amount_due_now`
+        is what the buyer pays at once, and `payment_status` says whether that payment has been made.
       security:
         - BearerAuth: []
       parameters:
@@ -46216,7 +46321,10 @@ paths:
       tags:
         - Marketplace
       summary: Get one invoice
-      description: Returns one of the buyer's invoices from a supplier on this marketplace.
+      description: |
+        Returns one of the buyer's invoices from a supplier on this marketplace: the supplier, the line items, the
+        amount billed, the amount paid and the amount still due, with the due date. `purchase_order_id` names the
+        purchase order it bills.
       security:
         - BearerAuth: []
       parameters:

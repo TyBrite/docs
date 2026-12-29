@@ -403,7 +403,13 @@ export class BookingsService {
     }
     /**
      * Get one of a customer's bookings
-     * Returns one booking of the signed-in customer. Requires the customer's credential for `customer_id`.
+     * Returns one booking of the signed-in customer: what was booked, when it starts and ends, its status, its
+     * price, and what has been paid. For a cancelled
+     * booking, `within_free_window` says whether it was cancelled in time to avoid a fee.
+     *
+     * Requires the customer's credential for `customer_id`. A booking that belongs to another customer answers
+     * `404`.
+     *
      * @returns Booking The booking.
      * @throws ApiError
      */

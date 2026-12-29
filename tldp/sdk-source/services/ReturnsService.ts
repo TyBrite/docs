@@ -93,6 +93,9 @@ export class ReturnsService {
     }
     /**
      * Retrieve a return
+     * Returns one return with its status and items. Each item carries its SKU, name, quantity, unit price, the
+     * condition it came back in and whether it goes back into stock.
+     *
      * @returns any The return (with `items[]`).
      * @throws ApiError
      */

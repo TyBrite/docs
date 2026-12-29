@@ -66,6 +66,12 @@ export class ShipmentsService {
     }
     /**
      * Retrieve a shipment
+     * Returns one of your shipments with its status, tracking number, recipient, service level, price and
+     * timeline: when it was created, picked up and delivered, and the estimated delivery date.
+     *
+     * The response includes `tracking_url`, the link to share with the recipient. A shipment that belongs to
+     * another account answers `404`.
+     *
      * @returns any The shipment.
      * @throws ApiError
      */

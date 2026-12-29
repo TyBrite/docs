@@ -79,7 +79,12 @@ export class TaxonomyService {
     }
     /**
      * Get category
-     * Retrieve a single product category by ID. Accepts both publishable and secret API keys.
+     * Returns one product category by its ID, with its name, slug, description and image. Use it to build a
+     * category page or to resolve the category a product belongs to. To read the whole category list, use `GET
+     * /v1/categories`.
+     *
+     * Accepts both publishable and secret API keys.
+     *
      * @returns Category Success
      * @throws ApiError
      */

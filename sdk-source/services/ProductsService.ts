@@ -1238,7 +1238,10 @@ export class ProductsService {
     }
     /**
      * Get product collection by ID
+     * Returns one product collection by its ID. To read the products in it, use the collection's items endpoint.
+     *
      * **Limited publishable keys.** A collection outside the key's part of the catalogue answers `404`.
+     *
      * @returns any Success
      * @throws ApiError
      */

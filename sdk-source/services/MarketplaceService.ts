@@ -1258,7 +1258,10 @@ export class MarketplaceService {
     }
     /**
      * Get one request for quote
-     * Returns one of the buyer's requests for quote with the quotes its supplier has sent for it.
+     * Returns one of the buyer's requests for quote with the quotes its supplier has sent for it. The response
+     * names the supplier, the requested line items, the note and the expiry date. Requests sent to several
+     * suppliers together share the same `rfq_group_id`.
+     *
      * @returns any The request for quote
      * @throws ApiError
      */
@@ -1491,7 +1494,9 @@ export class MarketplaceService {
     }
     /**
      * Get one wholesale order
-     * Returns one of the buyer's orders on this marketplace with its purchase order per supplier.
+     * Returns one of the buyer's orders on this marketplace with its purchase order per supplier. `amount_due_now`
+     * is what the buyer pays at once, and `payment_status` says whether that payment has been made.
+     *
      * @returns any The order
      * @throws ApiError
      */
@@ -1594,7 +1599,10 @@ export class MarketplaceService {
     }
     /**
      * Get one invoice
-     * Returns one of the buyer's invoices from a supplier on this marketplace.
+     * Returns one of the buyer's invoices from a supplier on this marketplace: the supplier, the line items, the
+     * amount billed, the amount paid and the amount still due, with the due date. `purchase_order_id` names the
+     * purchase order it bills.
+     *
      * @returns any The invoice
      * @throws ApiError
      */

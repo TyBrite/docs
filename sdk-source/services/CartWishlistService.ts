@@ -784,8 +784,11 @@ export class CartWishlistService {
     }
     /**
      * Remove from wishlist
-     * Remove a wishlist item by ID. The item is scoped to the supplied
-     * `customer_id`, which is required.
+     * Removes one item from a customer's wishlist. `id` is the wishlist item's own ID, as returned by `GET
+     * /v1/wishlist`, not the product's. `customer_id` is required, and only an item on that customer's wishlist is
+     * removed.
+     *
+     * Removing an item that is no longer on the wishlist also succeeds, so a repeated request is safe.
      *
      * @returns any Item removed
      * @throws ApiError

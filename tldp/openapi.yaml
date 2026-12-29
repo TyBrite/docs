@@ -135,6 +135,9 @@ paths:
       tags:
         - System
       summary: API info
+      description: |
+        Returns the API's name, version, documentation address and the list of endpoint groups. It needs no API key,
+        so it is a quick way to confirm that an integration points at the right host.
       security: []
       responses:
         '200':
@@ -172,6 +175,14 @@ paths:
       tags:
         - System
       summary: Health check
+      x-mint:
+        href: /tldp/api-reference/system/health-check
+        metadata:
+          title: TLDP health check
+          sidebarTitle: Health check
+      description: |
+        Reports whether the API is accepting requests. It needs no API key and reads no account data, so an uptime
+        monitor can call it directly. The answer can be cached for up to 30 seconds.
       security: []
       responses:
         '200':
@@ -567,6 +578,12 @@ paths:
       tags:
         - Shipments
       summary: Retrieve a shipment
+      description: |
+        Returns one of your shipments with its status, tracking number, recipient, service level, price and
+        timeline: when it was created, picked up and delivered, and the estimated delivery date.
+
+        The response includes `tracking_url`, the link to share with the recipient. A shipment that belongs to
+        another account answers `404`.
       parameters:
         - $ref: '#/components/parameters/ShipmentId'
       responses:
@@ -740,6 +757,13 @@ paths:
       tags:
         - Tracking
       summary: Detailed tracking (authenticated)
+      description: |
+        Returns the full tracking history of one of your shipments: its current status, the times it was created,
+        picked up and delivered, the estimated delivery date and every tracking event with its description, location
+        and coordinates.
+
+        Use it inside your own systems, where the caller holds an API key. To show progress to a recipient, use the
+        public tracking endpoint, which takes the tracking number.
       parameters:
         - $ref: '#/components/parameters/ShipmentId'
       responses:
@@ -1653,6 +1677,9 @@ paths:
       tags:
         - Returns
       summary: Retrieve a return
+      description: |
+        Returns one return with its status and items. Each item carries its SKU, name, quantity, unit price, the
+        condition it came back in and whether it goes back into stock.
       parameters:
         - name: returnId
           in: path
@@ -1945,6 +1972,11 @@ paths:
       tags:
         - Webhooks
       summary: Create a webhook endpoint
+      x-mint:
+        href: /tldp/api-reference/webhooks/create-a-webhook-endpoint
+        metadata:
+          title: Create a TLDP webhook endpoint
+          sidebarTitle: Create a webhook endpoint
       description: Registers a webhook URL. The `signing_secret` is returned ONCE — store it.
       requestBody:
         required: true
@@ -2005,6 +2037,16 @@ paths:
       tags:
         - Webhooks
       summary: List webhook endpoints
+      x-mint:
+        href: /tldp/api-reference/webhooks/list-webhook-endpoints
+        metadata:
+          title: List TLDP webhook endpoints
+          sidebarTitle: List webhook endpoints
+      description: |
+        Returns the webhook endpoints on your account, newest first, with the events each one receives and whether
+        it is active. Up to 200 endpoints are returned.
+
+        Signing secrets are not included: a secret is shown once, when the endpoint is created.
       responses:
         '200':
           description: Configured webhooks.
@@ -2035,6 +2077,14 @@ paths:
       tags:
         - Webhooks
       summary: Delete a webhook endpoint
+      x-mint:
+        href: /tldp/api-reference/webhooks/delete-a-webhook-endpoint
+        metadata:
+          title: Delete a TLDP webhook endpoint
+          sidebarTitle: Delete a webhook endpoint
+      description: |
+        Deletes a webhook endpoint permanently. TLDP stops sending events to its URL, and its signing secret is no
+        longer used. To receive events at that URL again, create a new endpoint, which has a new secret.
       parameters:
         - $ref: '#/components/parameters/WebhookId'
       responses:
@@ -2063,6 +2113,17 @@ paths:
       tags:
         - Webhooks
       summary: Send a test event
+      x-mint:
+        href: /tldp/api-reference/webhooks/send-a-test-event
+        metadata:
+          title: Send a TLDP test event
+          sidebarTitle: Send a test event
+      description: |
+        Queues a `webhook.test` event for one endpoint, so you can confirm that your server receives deliveries and
+        verifies the signature before real events arrive.
+
+        The event is sent like any other: it is signed with the endpoint's own secret and delivered shortly after
+        the request. The answer is `202`, which confirms that the event is queued, not that it was received.
       parameters:
         - $ref: '#/components/parameters/WebhookId'
       responses:

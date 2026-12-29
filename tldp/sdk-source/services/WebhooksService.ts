@@ -44,6 +44,11 @@ export class WebhooksService {
     }
     /**
      * List webhook endpoints
+     * Returns the webhook endpoints on your account, newest first, with the events each one receives and whether
+     * it is active. Up to 200 endpoints are returned.
+     *
+     * Signing secrets are not included: a secret is shown once, when the endpoint is created.
+     *
      * @returns any Configured webhooks.
      * @throws ApiError
      */
@@ -60,6 +65,9 @@ export class WebhooksService {
     }
     /**
      * Delete a webhook endpoint
+     * Deletes a webhook endpoint permanently. TLDP stops sending events to its URL, and its signing secret is no
+     * longer used. To receive events at that URL again, create a new endpoint, which has a new secret.
+     *
      * @returns any Deleted.
      * @throws ApiError
      */
@@ -88,6 +96,12 @@ export class WebhooksService {
     }
     /**
      * Send a test event
+     * Queues a `webhook.test` event for one endpoint, so you can confirm that your server receives deliveries and
+     * verifies the signature before real events arrive.
+     *
+     * The event is sent like any other: it is signed with the endpoint's own secret and delivered shortly after
+     * the request. The answer is `202`, which confirms that the event is queued, not that it was received.
+     *
      * @returns any Test event queued for delivery.
      * @throws ApiError
      */
