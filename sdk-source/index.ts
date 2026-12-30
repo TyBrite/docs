@@ -178,6 +178,7 @@ export { ShopperSession } from './models/ShopperSession';
 export type { ShopperSignedIn } from './models/ShopperSignedIn';
 export { ShopperSubscription } from './models/ShopperSubscription';
 export type { ShopperSubscriptionItem } from './models/ShopperSubscriptionItem';
+export { SignupStep } from './models/SignupStep';
 export type { StoreAddress } from './models/StoreAddress';
 export type { StoreBrand } from './models/StoreBrand';
 export type { StoreBusinessIdentity } from './models/StoreBusinessIdentity';

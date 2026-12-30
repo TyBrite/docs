@@ -112,6 +112,13 @@ A body-supplied agency id is ignored. A server-side call may also pass the end u
 | `requestBody.plan` | `string` | Optional. One of the agency's plan or tier slugs, for `provision`. |
 | `requestBody.period` | `'monthly' \| 'annual'` | Optional, for `provision`. |
 | `requestBody.offer_code` | `string` | Optional. An offer code the merchant entered, for `provision`. |
+| `requestBody.visit` | `string` | Optional. The visit returned by `agencySignupJourney`, for `provision`. |
+| `requestBody.sells` | `string` | Optional. What the store sells: a `key` from the choices of the `sell` step, for `provision`. |
+| `requestBody.where` | `'both' \| 'in_person' \| 'online'` | Optional. Where the store sells, for `provision`. |
+| `requestBody.starter` | `string` | Optional. The storefront kept for the store: a `key` from the choices of the `storefront` step, for `provision`. |
+| `requestBody.heard_from` | `string` | Optional. Where the merchant heard about the agency: a `key` from the question step's `heard_from` list, for `provision`. |
+| `requestBody.answers` | `Record<string, string>` | Optional. Answers to the agency's questions by step id, for `provision`. A choice is sent as its `key` when it has one, otherwise as its title. |
+| `requestBody.after` | `'journey' \| 'home'` | Optional, for `provision`. Where `continue_url` leads: the first step not yet answered (the default), or the admin's home page. |
 | `xAgencySignupKey` | `string` | The agency's signup key, for a server-side call. |
 | `xEndUserIp` | `string` | The end user's address, with a valid signup key. |
 
@@ -144,12 +151,106 @@ const { store, continue_url, checkout_intent } = await client.agencySignup.agenc
   },
   "checkout_intent": { "plan": "growth", "period": "annual" },
   "continue_url": "https://app.youragency.com/continue#Yk3v9…",
-  "session": {}
+  "session": {},
+  "ignored": []
 }
 ```
 
 The `send` step answers `{ "ok": true }` and `verify` answers `{ "ok": true, "verified": true }`. 
 Send the merchant's browser to `continue_url`. The page there names the store and the account, and one button signs the merchant in. The address works once, for 15 minutes. It is `null` when the agency has no live address, and an account with two-step sign-in is asked for its password and code. `session` holds the signed-in session itself.
+
+The answers a merchant gave on the agency's own pages are saved on the new store. A value that is unknown or not on offer never prevents the store from being created: it is left out and named in `ignored`, such as `starter` or `answers.own1`.
+
+### `agencySignupJourney`
+
+The steps a merchant goes through to open a store with the agency: their order, words, pictures and the answers to choose from, as the agency set them in the Agency Center. Pages that draw their steps from this answer follow a change there without a release.
+
+`visit` identifies one person's visit and holds no personal data. The page keeps it while the merchant signs up and sends it with every step and with `provision`. Passing it back to this method returns the same steps again.
+
+`privacy` holds the words about what is counted, for a place the merchant can reach from every sign-up page. With `counted: '0'`, for somebody who chose not to be counted, `visit` is `null` and nothing is recorded.
+
+| Parameter | Type | Description |
+| :--- | :--- | :--- |
+| `visit` | `string` | The visit returned earlier, to read the same steps again. |
+| `counted` | `'0' \| '1'` | `0` for somebody who chose not to be counted. |
+| `xAgencySignupKey` | `string` | The agency's signup key, for a server-side call. |
+| `xEndUserIp` | `string` | The end user's address, with a valid signup key. |
+
+```typescript
+const { visit, journey, privacy } = await client.agencySignup.agencySignupJourney({});
+
+for (const step of journey.steps) {
+  console.log(step.id, step.title, step.choices.map((choice) => choice.title));
+}
+```
+
+```json Response
+{
+  "visit": "7b1f0a52-6f0e-4c1c-9d53-0d6c1f2a9e11",
+  "counted": true,
+  "journey": {
+    "look": { "layout": "split", "art": "waves" },
+    "steps": [
+      {
+        "id": "where",
+        "kind": "where",
+        "title": "Where do you sell?",
+        "line": "We set your store up for it. You can change this later.",
+        "button": "Continue",
+        "side": "One store, everywhere you sell.",
+        "sideLine": "Stock and customers stay together.",
+        "may_skip": true,
+        "choices": [
+          { "key": "both", "title": "In person and online" },
+          { "key": "in_person", "title": "In person" },
+          { "key": "online", "title": "Online" }
+        ]
+      }
+    ]
+  },
+  "privacy": {
+    "title": "What we count while you sign up",
+    "what": "How far you get, how long a page takes, and which version of it you saw if we are trying out two.",
+    "what_not": "What you type, who you are, or anything you do on other websites. No other company sees it.",
+    "how_long": "90 days. After that only totals are left.",
+    "switch": { "title": "Count my visit", "line": "Turn it off and nothing about your visit is counted. Signing up works the same." }
+  }
+}
+```
+
+| Response field | Description |
+| :--- | :--- |
+| `journey.steps[].kind` | `account`, `code`, `store`, `sell`, `where`, `storefront`, `question`, `plan` and `finish` are the ready-made steps. `own` is a question of the agency's own and `page` a page of its own. |
+| `journey.steps[].choices[]` | The answers, each with a `title` and, for a ready-made one, a `key`. The `storefront` step lists the storefronts the agency offers. |
+| `journey.steps[].choices_wholesale[]`, `heard_from[]` | On the `question` step: the answers for a store that sells wholesale, and the places a merchant may have heard about the agency. |
+| `journey.steps[].who` | `everyone`, `shops` or `wholesale`: who the step is for, once it is known what the store sells. |
+| `journey.steps[].may_skip` | Whether the merchant may pass the step without an answer. |
+
+### `agencySignupJourneyStep`
+
+Records how far a visit got, so the figures in the Agency Center include merchants who sign up on the agency's own pages. `reached` is sent when a step is shown, and `went`, `skipped` or `picked` when the merchant leaves it.
+
+The answer is the same whether or not the visit is known. `action: 'forget'` deletes the visit and its steps, for somebody who turns counting off part of the way through.
+
+| Parameter | Type | Description |
+| :--- | :--- | :--- |
+| `requestBody.visit` | `string` | The visit returned by `agencySignupJourney`. |
+| `requestBody.step` | `string` | The step's `id`. |
+| `requestBody.did` | `'reached' \| 'went' \| 'skipped' \| 'picked'` | What happened. `picked` is for the storefront step, when one was chosen. |
+| `requestBody.answer` | `string` | Optional. The answer to a question of the agency's own, as its `key` or its title. |
+| `requestBody.action` | `'forget'` | Optional. Deletes the visit; `step` and `did` are then not needed. |
+| `xAgencySignupKey` | `string` | The agency's signup key, for a server-side call. |
+| `xEndUserIp` | `string` | The end user's address, with a valid signup key. |
+
+```typescript
+await client.agencySignup.agencySignupJourneyStep({
+  requestBody: { visit, step: 'where', did: 'went' },
+});
+```
+
+```json Response
+{ "ok": true }
+```
 
 ### `agencyPasswordReset`
 
@@ -205,7 +306,7 @@ signIn.searchParams.set('return_to', 'https://www.youragency.com/account');
 | :--- | :--- |
 | `200` | The call succeeded. |
 | `400` | The request was invalid: an unknown `action`, a missing field, or a wrong or expired code. |
-| `401`, `403` | `agencyPasswordReset`, `agencyLinks`: the call carries no signup key and no registered origin, or the key belongs to another agency. |
+| `401`, `403` | `agencySignupJourney`, `agencySignupJourneyStep`, `agencyPasswordReset`, `agencyLinks`: the call carries no signup key and no registered origin, or the key belongs to another agency. |
 | `404` | `not_found`: the request resolves to no agency, or no pricing is available for it. |
 | `409` | `agencyLinks`: the agency has no live address yet. |
 | `429` | Too many requests from this address, mailbox or agency. |

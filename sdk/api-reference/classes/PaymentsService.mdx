@@ -13,7 +13,7 @@ The `PaymentsService` class (accessed via `client.payments`) handles the core in
 
 The `getPaymentMethods` response includes `tipping` when the store enables online collection. The policy describes percentage suggestions, the eligible products and categories, the maximum percentage, the calculation basis and whether custom amounts are allowed. For an eligible subtotal below `fixed_threshold`, the configured `fixed_amounts` replace percentage suggestions.
 
-A shopper can always decline. Pickup and verified local delivery checkouts send the selected amount in `tip_amount` when creating a pending order. Payment initialization uses the order's `grand_total` in major currency units.
+A shopper can always decline. Pickup and verified local delivery checkouts send the selected amount in `tip_amount` when creating a pending order. Payment initialization uses the order's `grand_total` in major currency units, or its `charge_amount` when the order has a `charge_currency`.
 
 ## 🔐 Security & Signing (HMAC & Idempotency)
 
@@ -124,7 +124,7 @@ Create a payment session with your chosen provider. Requires a **Secret Key**, a
 
 A request refused before it reaches the payment provider — an invalid body, an unknown order, or an amount that does not match the order — does not use up its `Idempotency-Key`, so the corrected request can be sent with the same key. While another request with the same key is still being initialized, the call returns `409 idempotency_in_progress`; sending it again shortly with the same key returns the session once it exists.
 
-An order that is already paid returns `409 order_already_paid`, and a cancelled order returns `409 order_not_payable`. The payment is taken in the order's own currency: a `currency` that differs from it returns `400 payment_currency_mismatch`, and omitting `currency` uses the order's.
+An order that is already paid returns `409 order_already_paid`, and a cancelled order returns `409 order_not_payable`. The payment is taken in the order's `charge_currency`, or in the order's own currency when it has none: a `currency` that differs from it returns `400 payment_currency_mismatch`, and omitting `currency` uses the right one.
 
 <Tip>
   The mandatory `Idempotency-Key` also makes this call eligible for the SDK's [automatic retries](/sdk/introduction#automatic-retries): a transient failure is retried safely and returns the original session rather than starting a second charge.

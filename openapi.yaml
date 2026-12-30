@@ -5459,8 +5459,24 @@ paths:
                   example: ORD-10432
                 currency:
                   type: string
-                  description: ISO 4217 currency code the order is priced in. When omitted, the store's default storefront currency is used. Set it when you present prices in a currency the shopper selected, so the order is recorded in the same currency it was paid in.
-                  example: USD
+                  description: 'ISO 4217 currency code the order is priced in: the store''s default currency, which is also used when this is omitted. Any other currency is refused with `400 unsupported_currency`. To charge the shopper in another currency, send `charge_currency`.'
+                  example: EUR
+                charge_currency:
+                  type: string
+                  description: |
+                    ISO 4217 currency code the shopper pays in, when it is not the store's default
+                    currency. It must be one of the store's active currencies, otherwise the order is
+                    refused with `400 unsupported_currency`.
+
+                    Send every amount on the order in the store's default currency. The server converts
+                    the total at the store's exchange rate, fixes that rate for the life of the order, and
+                    returns `charge_currency`, `charge_rate` and `charge_amount`. Initialize the payment
+                    with `charge_amount` and `charge_currency`. Refunds go back in the same currency at the
+                    same rate.
+
+                    Subscribe & Save orders are charged in the store's default currency and refuse this
+                    field.
+                  example: GBP
                 reservation_ids:
                   type: array
                   description: 'Stock reservation ids returned by `POST /v1/checkout/reserve`. Supplying them commits the stock already held for this shopper instead of decrementing it again, which is what keeps a high-demand drop from overselling between reservation and payment. On a `pending` order the ids are kept with the order: they are committed when the order is paid and released when it is cancelled or its payment fails. Only holds on the order''s own items are committed. At most 100 ids.'
@@ -5972,6 +5988,12 @@ paths:
                     error:
                       code: shipping_option_unavailable
                       message: That shipping option is not available for this order. Get fresh shipping options and choose again.
+                unsupported_currency:
+                  summary: The store does not take payment in charge_currency
+                  value:
+                    error:
+                      code: unsupported_currency
+                      message: This store does not take payment in JPY.
                 pickup_unavailable:
                   summary: The store does not offer pickup at the location, or the order is below its minimum
                   value:
@@ -6221,6 +6243,7 @@ paths:
             - `id`, `order_number`, `customer_id`, `customer_email`, `customer_phone`, `customer_name`
             - `billing_address`, `shipping_address`
             - `subtotal`, `tax_amount`, `shipping_amount`, `discount_amount`, `total_amount`, `tip_amount`, `grand_total`
+            - `currency`, `charge_currency`, `charge_rate`, `charge_amount`
             - `payment_method`, `payment_status`, `order_status`, `payment_reference`
             - `notes`, `tracking_number`, `estimated_delivery`
             - `shipped_at`, `delivered_at`
@@ -6917,11 +6940,11 @@ paths:
         The order total was itself validated against the catalog + the shopper's real promotions/gift card
         at order creation (see the order endpoint's server-side price validation), so you cannot charge
         less than the order is worth. Pass the order's returned `grand_total` (including any tip); don't compute or alter it
-        client-side.
+        client-side. When the order has a `charge_currency`, pass its `charge_amount` instead.
 
         An order that is already paid is refused with **`409 order_already_paid`**, and a cancelled order
-        with **`409 order_not_payable`**. An order is charged only in its own currency: omit `currency`
-        to use it, and a different `currency` is rejected with **`400 payment_currency_mismatch`**.
+        with **`409 order_not_payable`**. An order is charged only in its `charge_currency`, or in its own
+        currency when it has none: omit `currency` to use it, and a different `currency` is rejected with **`400 payment_currency_mismatch`**.
 
         **Provider-Specific Flows:**
 
@@ -47949,6 +47972,10 @@ paths:
         code applied. The price and any discount are resolved when the merchant checks out; a value the agency does not sell is ignored.
         The response returns the values that were kept in `checkout_intent`.
 
+        **Answers from your own pages.** `provision` accepts what the merchant already answered: `sells`, `where`, `starter`, `heard_from`,
+        `answers` and the `visit` they were given under (see `GET /v1/agency/signup-journey`). They are saved on the new store. A value that is
+        unknown or not on offer never prevents the store from being created: it is left out and named in `ignored`.
+
         Rate limited per address, per mailbox and per agency.
       security: []
       parameters:
@@ -47985,7 +48012,7 @@ paths:
                   format: email
                 password:
                   type: string
-                  description: Required for `send` and `provision`
+                  description: The password the merchant chose, the same one for `send`, `verify` and `provision`
                 name:
                   type: string
                 code:
@@ -48021,6 +48048,39 @@ paths:
                 offer_code:
                   type: string
                   description: An offer code the merchant entered (`provision`)
+                visit:
+                  type: string
+                  format: uuid
+                  description: The visit returned by `GET /v1/agency/signup-journey` (`provision`)
+                sells:
+                  type: string
+                  description: What the store sells, a `key` from the choices of the `sell` step (`provision`)
+                where:
+                  type: string
+                  enum:
+                    - both
+                    - in_person
+                    - online
+                  description: Where the store sells (`provision`)
+                starter:
+                  type: string
+                  description: The storefront to keep for the store, a `key` from the choices of the `storefront` step (`provision`)
+                heard_from:
+                  type: string
+                  description: Where the merchant heard about the agency, a `key` from the `heard_from` list of the question step (`provision`)
+                answers:
+                  type: object
+                  additionalProperties:
+                    type: string
+                  description: Answers to the agency's questions, by step id. A choice is sent as its `key` when it has one, otherwise as its title (`provision`)
+                after:
+                  type: string
+                  enum:
+                    - journey
+                    - home
+                  default: journey
+                  description: |
+                    Where `continue_url` leads: `journey` goes on with the first step not yet answered, `home` opens the admin's home page (`provision`)
       responses:
         '200':
           description: The step succeeded
@@ -48075,6 +48135,11 @@ paths:
                   session:
                     type: object
                     description: A signed-in session for the new merchant, after `provision`
+                  ignored:
+                    type: array
+                    items:
+                      type: string
+                    description: The optional answers that were not kept, such as `starter` or `answers.own1`, after `provision`
               example:
                 ok: true
                 verified: true
@@ -48243,6 +48308,258 @@ paths:
                 $ref: '#/components/schemas/Error'
         '409':
           description: The agency has no live address yet
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Too many attempts
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v1/agency/signup-journey:
+    get:
+      operationId: agencySignupJourney
+      tags:
+        - Agency Signup
+      summary: The steps a merchant goes through to open a store with an agency
+      description: |
+        Returns the agency's own sign-up journey: its steps in order, their words and pictures, and the answers to choose from. An agency that
+        draws its own sign-up pages reads the steps here, so a change made in the Agency Center reaches those pages without a release.
+
+        `visit` identifies one person's visit. Keep it in the page while they sign up and send it with every step and with `provision`. Sending
+        it back here returns the same steps again. It holds no personal data.
+
+        Show the words in `privacy` where the merchant can reach them from every page. Send `counted=0` for somebody who chose not to be
+        counted: `visit` is then `null` and nothing is recorded.
+
+        **No API key.** The same credential as sign-up: the registered origin of a browser call, or `x-agency-signup-key` from a server.
+        Rate limited per address and per agency.
+      security: []
+      parameters:
+        - name: visit
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+          description: The visit returned earlier, to read the same steps again.
+        - name: counted
+          in: query
+          required: false
+          schema:
+            type: string
+            enum:
+              - '0'
+              - '1'
+            default: '1'
+          description: '`0` for somebody who chose not to be counted.'
+        - name: x-agency-signup-key
+          in: header
+          required: false
+          schema:
+            type: string
+          description: The agency's signup key, for a server-side call. A browser call is recognised by its registered origin.
+        - name: x-end-user-ip
+          in: header
+          required: false
+          schema:
+            type: string
+          description: The end user's address, accepted only together with a valid signup key.
+      responses:
+        '200':
+          description: The journey
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - visit
+                  - counted
+                  - journey
+                  - privacy
+                properties:
+                  visit:
+                    type:
+                      - string
+                      - 'null'
+                    format: uuid
+                  counted:
+                    type: boolean
+                  journey:
+                    type: object
+                    properties:
+                      look:
+                        type: object
+                        description: How the agency's hosted pages are laid out
+                        properties:
+                          layout:
+                            type: string
+                            enum:
+                              - split
+                              - centered
+                              - banner
+                          art:
+                            type: string
+                      steps:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/SignupStep'
+                  privacy:
+                    type: object
+                    description: The words to show about what is counted
+                    properties:
+                      title:
+                        type: string
+                      what:
+                        type: string
+                      what_not:
+                        type: string
+                      how_long:
+                        type: string
+                      switch:
+                        type: object
+                        properties:
+                          title:
+                            type: string
+                          line:
+                            type: string
+              example:
+                visit: 7b1f0a52-6f0e-4c1c-9d53-0d6c1f2a9e11
+                counted: true
+                journey:
+                  look:
+                    layout: split
+                    art: waves
+                  steps:
+                    - id: account
+                      kind: account
+                      title: Create your account
+                      button: Continue
+                      may_skip: false
+                      choices: []
+                    - id: where
+                      kind: where
+                      title: Where do you sell?
+                      button: Continue
+                      may_skip: true
+                      choices:
+                        - key: both
+                          title: In person and online
+                        - key: online
+                          title: Online
+                privacy:
+                  title: What we count while you sign up
+                  what: How far you get, how long a page takes, and which version of it you saw if we are trying out two.
+                  what_not: What you type, who you are, or anything you do on other websites. No other company sees it.
+                  how_long: 90 days. After that only totals are left.
+                  switch:
+                    title: Count my visit
+                    line: Turn it off and nothing about your visit is counted. Signing up works the same.
+        '401':
+          description: No signup key and no registered origin
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The signup key belongs to another agency
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Too many attempts
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v1/agency/signup-journey/steps:
+    post:
+      operationId: agencySignupJourneyStep
+      tags:
+        - Agency Signup
+      summary: Record how far a merchant is with signing up
+      description: |
+        Records one step of a visit, so the figures in the Agency Center count merchants who sign up on the agency's own pages. Send `reached`
+        when a step is shown and `went`, `skipped` or `picked` when the merchant leaves it.
+
+        The answer is the same whether or not the visit is known. A step that does not belong to the visit is not recorded. Send
+        `action: forget` when somebody turns counting off part of the way through: the visit and its steps are deleted.
+
+        **No API key.** The same credential as sign-up: the registered origin of a browser call, or `x-agency-signup-key` from a server.
+        Rate limited per visit, per address and per agency.
+      security: []
+      parameters:
+        - name: x-agency-signup-key
+          in: header
+          required: false
+          schema:
+            type: string
+          description: The agency's signup key, for a server-side call. A browser call is recognised by its registered origin.
+        - name: x-end-user-ip
+          in: header
+          required: false
+          schema:
+            type: string
+          description: The end user's address, accepted only together with a valid signup key.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - visit
+              properties:
+                visit:
+                  type: string
+                  format: uuid
+                step:
+                  type: string
+                  description: The `id` of the step
+                did:
+                  type: string
+                  enum:
+                    - reached
+                    - went
+                    - skipped
+                    - picked
+                  description: '`picked` is for the storefront step, when one was chosen'
+                answer:
+                  type: string
+                  maxLength: 1000
+                  description: The answer to a question of the agency's own, as its `key` or its title
+                action:
+                  type: string
+                  enum:
+                    - forget
+                  description: Deletes the visit and its steps; `step` and `did` are then not needed
+            example:
+              visit: 7b1f0a52-6f0e-4c1c-9d53-0d6c1f2a9e11
+              step: where
+              did: went
+      responses:
+        '200':
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+              example:
+                ok: true
+        '401':
+          description: No signup key and no registered origin
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The signup key belongs to another agency
           content:
             application/json:
               schema:
@@ -51099,8 +51416,32 @@ components:
           example: 5
         grand_total:
           type: number
-          description: Amount to collect in major units, equal to total_amount plus tip_amount.
+          description: Order total in major units, equal to total_amount plus tip_amount. It is the amount to collect unless `charge_currency` is set.
           example: 2179.97
+        currency:
+          type:
+            - string
+            - 'null'
+          description: ISO 4217 code of the currency the order's amounts are in, the store's default currency.
+          example: EUR
+        charge_currency:
+          type:
+            - string
+            - 'null'
+          description: ISO 4217 code of the currency the shopper pays in. `null` when the order is paid in its own currency.
+          example: GBP
+        charge_rate:
+          type:
+            - number
+            - 'null'
+          description: Units of `charge_currency` per unit of `currency`, fixed when the order was placed.
+          example: 0.857908
+        charge_amount:
+          type:
+            - number
+            - 'null'
+          description: Amount to collect in `charge_currency`, in major units. `null` when the order is paid in its own currency.
+          example: 1870.21
         billing_address:
           $ref: '#/components/schemas/Address'
         shipping_address:
@@ -59790,6 +60131,119 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AutomaticOffer'
+    SignupStep:
+      type: object
+      description: One step of an agency's sign-up journey
+      required:
+        - id
+        - kind
+        - title
+        - button
+        - may_skip
+        - choices
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum:
+            - account
+            - code
+            - store
+            - sell
+            - where
+            - storefront
+            - question
+            - plan
+            - finish
+            - own
+            - page
+          description: '`own` is a question of the agency''s own and `page` a page of its own; the others are the ready-made steps'
+        title:
+          type: string
+        line:
+          type: string
+          description: The sentence under the title
+        button:
+          type: string
+        side:
+          type: string
+          description: The headline beside the step
+        sideLine:
+          type: string
+          description: The sentence under that headline
+        image:
+          type: string
+          format: uri
+        video:
+          type: string
+          format: uri
+        who:
+          type: string
+          enum:
+            - everyone
+            - shops
+            - wholesale
+          description: Who the step is for, once it is known what the store sells
+        words:
+          type: boolean
+          description: The question is answered in the merchant's own words
+        heard:
+          type: boolean
+          description: The step also asks where the merchant heard about the agency
+        may_skip:
+          type: boolean
+        choices:
+          type: array
+          description: The answers to choose from. Send back `key` when a choice has one, otherwise `title`.
+          items:
+            type: object
+            required:
+              - title
+            properties:
+              key:
+                type: string
+              title:
+                type: string
+              line:
+                type: string
+              image:
+                type: string
+                format: uri
+        choices_wholesale:
+          type: array
+          description: For the `question` step, the answers for a store that sells wholesale
+          items:
+            type: object
+            required:
+              - title
+            properties:
+              key:
+                type: string
+              title:
+                type: string
+              line:
+                type: string
+              image:
+                type: string
+                format: uri
+        heard_from:
+          type: array
+          description: For a step with `heard`, the places to choose from
+          items:
+            type: object
+            required:
+              - title
+            properties:
+              key:
+                type: string
+              title:
+                type: string
+              line:
+                type: string
+              image:
+                type: string
+                format: uri
   responses:
     NotFoundError:
       description: Resource not found

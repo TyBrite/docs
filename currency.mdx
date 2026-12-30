@@ -91,6 +91,46 @@ const options = store.currencies;            // ['EUR','KES','CNY','GBP','USD']
 const offerSwitcher = features?.multi_currency === true;
 ```
 
+## Charging in the shopper's currency
+
+An order is priced in the store's default currency. To collect the payment in another of the store's
+currencies, name it in `charge_currency`; the amounts on the order stay in the default currency.
+
+```typescript
+const { order } = await client.orders.createOrder({
+  idempotencyKey: crypto.randomUUID(),
+  xTimestamp: timestamp, // Unix seconds
+  xSignature: signature, // signature of the request body, made on your server
+  requestBody: {
+    // ...items, addresses and amounts in the store's default currency (EUR)
+    charge_currency: 'GBP',
+  },
+});
+// → order.total_amount 2629.95 (EUR)
+//   order.charge_currency 'GBP', order.charge_rate 0.857908, order.charge_amount 2256.26
+
+const payment = await client.payments.initializePayment({
+  idempotencyKey: crypto.randomUUID(),
+  requestBody: {
+    provider: 'stripe',
+    order_id: order.id,
+    amount: order.charge_amount ?? order.grand_total,
+    currency: order.charge_currency ?? order.currency,
+    email: order.customer_email,
+  },
+});
+```
+
+| Field on the order | Meaning |
+| :--- | :--- |
+| `charge_currency` | The currency the shopper pays in. `null` when it is the order's own. |
+| `charge_rate` | Units of `charge_currency` per unit of the order's currency, fixed when the order is placed. |
+| `charge_amount` | The amount the payment collects, rounded to that currency's smallest unit. |
+
+A later change to the store's exchange rates does not affect an order that exists. Refunds return to the
+shopper in `charge_currency` at the order's rate, and partial refunds add up to exactly `charge_amount`.
+A currency the store does not have active returns `400 unsupported_currency`.
+
 ## Marketplace
 
 On a marketplace the storefront currency is **marketplace-wide** — it's the operator's single
@@ -112,11 +152,12 @@ The currency a payment is charged in is decided by Galactic Core, not by the cal
 initialize a payment, any `currency` you pass is treated as a request that is **validated against the
 store's enabled currencies** — the same set `store.currencies` reports:
 
-- A currency the store **supports** is accepted (this is what a multi-currency storefront's currency
-  switcher relies on).
+- For a payment with an `order_id`, the currency is the order's: its `charge_currency`, or its own
+  currency when it has none. Any other returns `400 payment_currency_mismatch`.
+- For a payment without an order, a currency the store **supports** is accepted.
 - A currency the store does **not** support is rejected with `400 unsupported_currency`, listing the
   currencies that are allowed — so a mismatched or unexpected currency can never be charged.
-- Omit `currency` and the store's default is used.
+- Omit `currency` and the order's is used, or the store's default when there is no order.
 
 ```json
 {

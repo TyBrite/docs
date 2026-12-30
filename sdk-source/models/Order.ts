@@ -42,9 +42,25 @@ export type Order = {
      */
     tip_amount?: number;
     /**
-     * Amount to collect in major units, equal to total_amount plus tip_amount.
+     * Order total in major units, equal to total_amount plus tip_amount. It is the amount to collect unless `charge_currency` is set.
      */
     grand_total?: number;
+    /**
+     * ISO 4217 code of the currency the order's amounts are in, the store's default currency.
+     */
+    currency?: string | null;
+    /**
+     * ISO 4217 code of the currency the shopper pays in. `null` when the order is paid in its own currency.
+     */
+    charge_currency?: string | null;
+    /**
+     * Units of `charge_currency` per unit of `currency`, fixed when the order was placed.
+     */
+    charge_rate?: number | null;
+    /**
+     * Amount to collect in `charge_currency`, in major units. `null` when the order is paid in its own currency.
+     */
+    charge_amount?: number | null;
     billing_address?: Address;
     /**
      * Where the order goes. `null` on an order with `fulfillment_method` `none`, where nothing is shipped.

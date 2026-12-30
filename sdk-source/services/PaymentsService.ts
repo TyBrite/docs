@@ -115,11 +115,11 @@ export class PaymentsService {
      * The order total was itself validated against the catalog + the shopper's real promotions/gift card
      * at order creation (see the order endpoint's server-side price validation), so you cannot charge
      * less than the order is worth. Pass the order's returned `grand_total` (including any tip); don't compute or alter it
-     * client-side.
+     * client-side. When the order has a `charge_currency`, pass its `charge_amount` instead.
      *
      * An order that is already paid is refused with **`409 order_already_paid`**, and a cancelled order
-     * with **`409 order_not_payable`**. An order is charged only in its own currency: omit `currency`
-     * to use it, and a different `currency` is rejected with **`400 payment_currency_mismatch`**.
+     * with **`409 order_not_payable`**. An order is charged only in its `charge_currency`, or in its own
+     * currency when it has none: omit `currency` to use it, and a different `currency` is rejected with **`400 payment_currency_mismatch`**.
      *
      * **Provider-Specific Flows:**
      *

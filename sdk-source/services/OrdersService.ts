@@ -466,9 +466,25 @@ export class OrdersService {
              */
             order_number?: string;
             /**
-             * ISO 4217 currency code the order is priced in. When omitted, the store's default storefront currency is used. Set it when you present prices in a currency the shopper selected, so the order is recorded in the same currency it was paid in.
+             * ISO 4217 currency code the order is priced in: the store's default currency, which is also used when this is omitted. Any other currency is refused with `400 unsupported_currency`. To charge the shopper in another currency, send `charge_currency`.
              */
             currency?: string;
+            /**
+             * ISO 4217 currency code the shopper pays in, when it is not the store's default
+             * currency. It must be one of the store's active currencies, otherwise the order is
+             * refused with `400 unsupported_currency`.
+             *
+             * Send every amount on the order in the store's default currency. The server converts
+             * the total at the store's exchange rate, fixes that rate for the life of the order, and
+             * returns `charge_currency`, `charge_rate` and `charge_amount`. Initialize the payment
+             * with `charge_amount` and `charge_currency`. Refunds go back in the same currency at the
+             * same rate.
+             *
+             * Subscribe & Save orders are charged in the store's default currency and refuse this
+             * field.
+             *
+             */
+            charge_currency?: string;
             /**
              * Stock reservation ids returned by `POST /v1/checkout/reserve`. Supplying them commits the stock already held for this shopper instead of decrementing it again, which is what keeps a high-demand drop from overselling between reservation and payment. On a `pending` order the ids are kept with the order: they are committed when the order is paid and released when it is cancelled or its payment fails. Only holds on the order's own items are committed. At most 100 ids.
              */
@@ -740,6 +756,7 @@ export class OrdersService {
              * - `id`, `order_number`, `customer_id`, `customer_email`, `customer_phone`, `customer_name`
              * - `billing_address`, `shipping_address`
              * - `subtotal`, `tax_amount`, `shipping_amount`, `discount_amount`, `total_amount`, `tip_amount`, `grand_total`
+             * - `currency`, `charge_currency`, `charge_rate`, `charge_amount`
              * - `payment_method`, `payment_status`, `order_status`, `payment_reference`
              * - `notes`, `tracking_number`, `estimated_delivery`
              * - `shipped_at`, `delivered_at`
